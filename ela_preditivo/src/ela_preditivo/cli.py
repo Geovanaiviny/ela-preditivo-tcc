@@ -25,8 +25,17 @@ def construir_parser() -> argparse.ArgumentParser:
     g.add_argument("--sem-ruido", action="store_true")
 
     e = sub.add_parser("executar", help="executa as três camadas para um casal (VCF materno + paterno)")
-    e.add_argument("--vcf-mae", required=True)
-    e.add_argument("--vcf-pai", required=True)
+    e.add_argument("--vcf-mae", default=None)
+    e.add_argument("--vcf-pai", default=None)
+    e.add_argument(
+        "--familiar",
+        action="append",
+        default=None,
+        metavar="PARENTESCO=ARQUIVO",
+        help="VCF de um parente, quando o genitor não tiver material: PARENTESCO em {mae, pai, avo_materna, "
+        "avo_materno, avo_paterna, avo_paterno, tio_materno, tio_paterno}. Pode repetir. Com --familiar, a "
+        "linhagem sem genitor é reconstruída marginalizando o genótipo não observado dele (τ = dosagem/4)",
+    )
     e.add_argument(
         "--sexo", choices=["M", "F"], default=None, help="sexo do descendente (efeito documentado só para C9orf72)"
     )
@@ -82,6 +91,63 @@ def construir_parser() -> argparse.ArgumentParser:
     t.add_argument("--idade-atual", type=float, default=30.0)
     _arg_base(t)
 
+    x = sub.add_parser(
+        "comparar-cox",
+        help="ajusta o modelo de Cox na coorte sintética do casal e compara com o modelo de cura mista",
+    )
+    x.add_argument("--vcf-mae", required=True)
+    x.add_argument("--vcf-pai", required=True)
+    x.add_argument("--saida", required=True)
+    x.add_argument("--sexo", choices=["M", "F"], default="F")
+    x.add_argument("--n", type=int, default=30_000, help="fecundações simuladas na coorte de regressão")
+    x.add_argument("--seed", type=int, default=42)
+    x.add_argument("--horizonte", type=float, default=None)
+    x.add_argument("--config", default=None)
+    x.add_argument("--tabela-variantes", default=None)
+    x.add_argument("--c9orf72-mae", type=int, nargs="+", default=None, metavar="REP")
+    x.add_argument("--c9orf72-pai", type=int, nargs="+", default=None, metavar="REP")
+    x.add_argument("--sem-figuras", action="store_true")
+    _arg_base(x)
+
+    v = sub.add_parser(
+        "validar",
+        help="validação estatística em coorte sintética de famílias: calibração, discriminação, erro de idade, "
+        "cobertura dos intervalos, divergência das curvas e robustez a erros de entrada",
+    )
+    v.add_argument("--saida", required=True)
+    v.add_argument("--n", type=int, default=20_000, help="descendentes na coorte de validação")
+    v.add_argument("--sexo", choices=["M", "F"], default="F")
+    v.add_argument("--seed", type=int, default=20261123)
+    v.add_argument("--repeticoes-cobertura", type=int, default=2_000)
+    v.add_argument("--repeticoes-robustez", type=int, default=300)
+    v.add_argument(
+        "--horizontes",
+        nargs="+",
+        type=float,
+        default=[50.0, 60.0, 70.0, 90.0],
+        help="idades em que o Brier Score e a curva de calibração são avaliados",
+    )
+    v.add_argument("--config", default=None)
+    v.add_argument("--sem-figuras", action="store_true")
+
+    i = sub.add_parser(
+        "interface",
+        help="sobe a interface web de tela única (upload do CSV do paciente e dos VCFs materno e paterno)",
+    )
+    i.add_argument("--host", default="127.0.0.1", help="endereço de escuta (padrão: só a própria máquina)")
+    i.add_argument("--porta", type=int, default=8000)
+    i.add_argument("--n", type=int, default=10_000, help="simulações por análise (igual ao padrão de 'executar')")
+    i.add_argument("--seed", type=int, default=42)
+    i.add_argument("--motor", choices=["pymc", "numpy"], default="pymc")
+    i.add_argument(
+        "--execucoes",
+        default=None,
+        metavar="DIR",
+        help="pasta onde cada análise grava relatório, tabelas e figuras (padrão: pasta temporária da sessão)",
+    )
+    i.add_argument("--debug", action="store_true")
+    _arg_base(i)
+
     u = sub.add_parser(
         "atualizar-base",
         help="registra a versão da base ClinVar (release, sha256, instantâneo) e mostra o que mudou desde a anterior",
@@ -131,6 +197,27 @@ def _base(args):
     return False if getattr(args, "so_tabela_curada", False) else getattr(args, "base_clinvar", None)
 
 
+def _familiares(args) -> list[dict] | None:
+    """--familiar PARENTESCO=ARQUIVO (repetível) -> lista que `pipeline.executar` entende."""
+    itens = getattr(args, "familiar", None)
+    if not itens:
+        return None
+    from .linhagem import PARENTESCOS
+
+    saida, laudo = [], _laudo(args) or {}
+    for item in itens:
+        if "=" not in item:
+            raise SystemExit(f"--familiar espera PARENTESCO=ARQUIVO; recebido: {item!r}")
+        parentesco, caminho = item.split("=", 1)
+        parentesco = parentesco.strip()
+        if parentesco not in PARENTESCOS:
+            raise SystemExit(
+                f"parentesco desconhecido em --familiar: {parentesco!r}; aceitos: {', '.join(sorted(PARENTESCOS))}"
+            )
+        saida.append({"parentesco": parentesco, "vcf": caminho.strip(), "laudo_c9orf72": laudo.get(parentesco)})
+    return saida
+
+
 def _laudo(args) -> dict | None:
     laudo = {}
     for lado in ("mae", "pai"):
@@ -149,6 +236,9 @@ def main(argv=None) -> int:
         print(df.to_string(index=False))
         print(f"\n{len(df) * 2} VCFs sintéticos em {args.saida}")
     elif args.comando == "executar":
+        familiares = _familiares(args)
+        if not familiares and not (args.vcf_mae and args.vcf_pai):
+            raise SystemExit("informe --vcf-mae e --vcf-pai, ou um ou mais --familiar PARENTESCO=ARQUIVO")
         r = pipeline.executar(
             args.vcf_mae,
             args.vcf_pai,
@@ -167,6 +257,7 @@ def main(argv=None) -> int:
             base_clinvar=_base(args),
             amostra_mae=args.amostra_mae,
             amostra_pai=args.amostra_pai,
+            familiares=familiares,
         )
         print(f"Relatório: {r['relatorio']}")
         if r["res"] is not None:
@@ -218,6 +309,62 @@ def main(argv=None) -> int:
             base_clinvar=_base(args),
         )
         print(f"Índice: {r['saida'] / 'README.md'}")
+    elif args.comando == "comparar-cox":
+        r = pipeline.comparar_cox(
+            args.vcf_mae,
+            args.vcf_pai,
+            args.saida,
+            sexo=args.sexo,
+            n=args.n,
+            seed=args.seed,
+            config=args.config,
+            tabela_variantes=args.tabela_variantes,
+            horizonte=args.horizonte,
+            laudo_c9orf72=_laudo(args),
+            base_clinvar=_base(args),
+            figuras=not args.sem_figuras,
+        )
+        print(f"Relatório: {r['relatorio']}")
+        print(
+            r["coeficientes"][["covariavel", "razao_de_riscos_hr", "hr_ic95_inf", "hr_ic95_sup", "valor_p"]].to_string(
+                index=False
+            )
+        )
+        print(
+            r["riscos_proporcionais"][["covariavel", "valor_p", "hipotese_de_riscos_proporcionais"]].to_string(
+                index=False
+            )
+        )
+        print(f"\n{AVISO_LEGAL}")
+    elif args.comando == "validar":
+        r = pipeline.validar(
+            args.saida,
+            n=args.n,
+            sexo=args.sexo,
+            seed=args.seed,
+            repeticoes_cobertura=args.repeticoes_cobertura,
+            repeticoes_robustez=args.repeticoes_robustez,
+            taus=tuple(args.horizontes),
+            config=args.config,
+            figuras=not args.sem_figuras,
+        )
+        print(f"Relatório: {r['relatorio']}")
+        print(r["brier"][["tau", "brier", "brier_modelo_nulo", "escore_de_habilidade_ipa"]].to_string(index=False))
+        print(r["discriminacao_global"][["metrica", "valor"]].to_string(index=False))
+        print(f"\n{AVISO_LEGAL}")
+    elif args.comando == "interface":
+        from .interface import servir
+
+        servir(
+            host=args.host,
+            porta=args.porta,
+            debug=args.debug,
+            raiz_execucoes=args.execucoes,
+            base_clinvar=_base(args),
+            n=args.n,
+            seed=args.seed,
+            motor=args.motor,
+        )
     elif args.comando == "atualizar-base":
         from . import anotacao, atualizacao
 

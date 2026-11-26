@@ -109,6 +109,14 @@ def _sem_genotipo(df: pd.DataFrame) -> pd.Series:
     return sem.fillna(False).astype(bool)
 
 
+def _nota_regra(v) -> str:
+    """Rastro da regra qualificada para classificação conflitante (TCC 4.2.2) na observação do lócus, quando foi
+    ela que levou a variante à classe `risco`. Em qualquer outro caso, observação vazia."""
+    if "regra_qualificada" in v and bool(v.get("regra_qualificada")) and isinstance(v.get("nota_regra"), str):
+        return str(v["nota_regra"])
+    return ""
+
+
 def vetor_dosagem(
     anotadas_mae: pd.DataFrame,
     anotadas_pai: pd.DataFrame,
@@ -149,7 +157,7 @@ def vetor_dosagem(
                     "estrelas": int(v.estrelas) if pd.notna(v.estrelas) else 0,
                     "clnsig": v.clnsig,
                     "fonte": "vcf",
-                    "observacao": "",
+                    "observacao": _nota_regra(v),  # lócus aceito pela regra qualificada: abertura do conflito
                 },
             )
             dose = int(v.dosagem) if pd.notna(v.dosagem) else 0
@@ -282,6 +290,8 @@ def perfil_variantes(anotadas_mae: pd.DataFrame, anotadas_pai: pd.DataFrame) -> 
         "nome_curto",
         "heranca",
         "fonte_anotacao",
+        "regra_qualificada",
+        "nota_regra",
     ]
     df = pd.concat([anotadas_mae, anotadas_pai], ignore_index=True)
     df = df.loc[df.aprovado, cols].copy()

@@ -10,7 +10,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import AVISO_LEGAL, __version__, anotacao, avaliacao, cenarios, genotipo, ingestao, relatorio, sobrevivencia
+from . import (
+    AVISO_LEGAL,
+    DELIMITACAO_PERSONALIZACAO,
+    __version__,
+    anotacao,
+    avaliacao,
+    cenarios,
+    genotipo,
+    ingestao,
+    relatorio,
+    sobrevivencia,
+)
 from .calibracao import carregar_parametros
 from .monte_carlo import loci_de_vetor, simular_numpy
 from .rede_bayesiana import simular_pymc
@@ -91,6 +102,7 @@ def executar(
     base_clinvar=None,
     amostra_mae: str | None = None,
     amostra_pai: str | None = None,
+    familiares: list[dict] | None = None,
 ) -> dict:
     """Executa as três camadas para um casal e grava tabelas, figuras, relatório e metadados em `saida`.
 
@@ -98,6 +110,12 @@ def executar(
     - `base_clinvar`: caminho da base real do ClinVar (padrão: procura em `ELA_DADOS_BRUTOS`/`dados_reais/`); `False` usa só a tabela curada.
     - `tabela_variantes`: CSV no formato da tabela curada (padrão: `data/variantes_curadas.csv`), que complementa a base real.
     - `amostra_mae`/`amostra_pai`: nome da coluna de amostra num VCF multiamostra.
+    - `familiares`: quando o VCF de um genitor não existe (por exemplo, por falecimento), a linhagem pode ser
+      reconstruída a partir de avô, avó, tio ou tia. Lista de dicionários
+      `{"parentesco": ..., "vcf": ..., "amostra": ..., "laudo_c9orf72": ...}`, com `parentesco` em
+      `linhagem.PARENTESCOS`. Dado `familiares`, os argumentos `vcf_mae`/`vcf_pai` são ignorados e podem ser
+      None; a marginalização sobre o genótipo não observado do genitor é exata (ver `linhagem.py`).
+      Sem `familiares`, nada muda: o caminho clássico mãe + pai segue idêntico.
     """
     t_ini = time.perf_counter()
     saida = Path(saida)
@@ -112,16 +130,46 @@ def executar(
     laudo = {k: v for k, v in (laudo_c9orf72 or {}).items() if v is not None}
 
     # Camada 1: ingestão e anotação
-    mae = anotacao.anotar(
-        ingestao.ler_vcf(vcf_mae, regioes, par.filtro_qualidade, amostra=amostra_mae), tabela, par.limiar_repeticoes
-    )
-    pai = anotacao.anotar(
-        ingestao.ler_vcf(vcf_pai, regioes, par.filtro_qualidade, amostra=amostra_pai), tabela, par.limiar_repeticoes
-    )
-    perfil = genotipo.perfil_variantes(mae, pai)
-    ing = {"mae": ingestao.resumo_ingestao(mae), "pai": ingestao.resumo_ingestao(pai)}
-    ind = {"mae": anotacao.indicadores_qualidade(mae), "pai": anotacao.indicadores_qualidade(pai)}
-    vetor = genotipo.vetor_dosagem(mae, pai, par, laudo_c9orf72=laudo, tabela=tabela)
+    fontes_linhagem, avisos_linhagem, familiares_lidos = None, [], []
+    if familiares:
+        from . import linhagem as _lin
+
+        for item in familiares:
+            df = anotacao.anotar(
+                ingestao.ler_vcf(item["vcf"], regioes, par.filtro_qualidade, amostra=item.get("amostra")),
+                tabela,
+                par.limiar_repeticoes,
+            )
+            familiares_lidos.append(
+                _lin.Familiar(
+                    parentesco=item["parentesco"],
+                    anotadas=df,
+                    arquivo=Path(item["vcf"]).name,
+                    laudo_c9orf72=item.get("laudo_c9orf72", laudo.get(item["parentesco"]) if laudo else None),
+                )
+            )
+        vetor, fontes_linhagem = _lin.vetor_linhagens(familiares_lidos, par, tabela)
+        quadros = _lin.quadros_por_linhagem(fontes_linhagem, familiares_lidos)
+        mae, pai = quadros["mae"], quadros["pai"]
+        avisos_linhagem = _lin.avisos(fontes_linhagem, familiares_lidos)
+        perfil = genotipo.perfil_variantes(mae, pai)
+        ing = {"mae": ingestao.resumo_ingestao(mae), "pai": ingestao.resumo_ingestao(pai)}
+        ind = {"mae": anotacao.indicadores_qualidade(mae), "pai": anotacao.indicadores_qualidade(pai)}
+    else:
+        mae = anotacao.anotar(
+            ingestao.ler_vcf(vcf_mae, regioes, par.filtro_qualidade, amostra=amostra_mae),
+            tabela,
+            par.limiar_repeticoes,
+        )
+        pai = anotacao.anotar(
+            ingestao.ler_vcf(vcf_pai, regioes, par.filtro_qualidade, amostra=amostra_pai),
+            tabela,
+            par.limiar_repeticoes,
+        )
+        perfil = genotipo.perfil_variantes(mae, pai)
+        ing = {"mae": ingestao.resumo_ingestao(mae), "pai": ingestao.resumo_ingestao(pai)}
+        ind = {"mae": anotacao.indicadores_qualidade(mae), "pai": anotacao.indicadores_qualidade(pai)}
+        vetor = genotipo.vetor_dosagem(mae, pai, par, laudo_c9orf72=laudo, tabela=tabela)
     descartados, uteis = vetor[vetor.descartado], vetor[~vetor.descartado]
     nota_descarte = (
         ""
@@ -131,7 +179,30 @@ def executar(
         + "; ".join(f"{r.gene} {r.variante} — {r.observacao}" for r in descartados.itertuples())
         + "."
     )
-    pd.concat([mae, pai], ignore_index=True).to_csv(saida / "variantes_ingeridas_anotadas.csv", index=False)
+    # variantes aprovadas cuja classe `risco` veio da regra qualificada para classificação conflitante (TCC 4.2.2)
+    _anot = pd.concat([mae, pai], ignore_index=True)
+    _pela_regra = (
+        _anot[_anot.aprovado & _anot.regra_qualificada.eq(True)].drop_duplicates(["gene", "nome_curto"])
+        if "regra_qualificada" in _anot.columns
+        else _anot.iloc[0:0]
+    )
+    # Declaração da regra qualificada na seção de qualidade: o leitor do relatório precisa saber que existe uma
+    # exceção à regra binária da 4.2.2 mesmo nas execuções em que ela não aceitou nenhuma variante.
+    txt_regra = (
+        " Classificação conflitante só sustenta risco pela regra qualificada: mais da metade das classificações"
+        " contadas na abertura do conflito é patogênica ou provavelmente patogênica e o fenótipo de ELA declara o"
+        " modo de herança."
+        if anotacao.regra_conflitante_padrao()
+        else ""
+    )
+    nota_regra = (
+        ""
+        if _pela_regra.empty
+        else " Variantes aceitas pela regra qualificada para classificação conflitante (TCC 4.2.2): "
+        + "; ".join(f"{r.gene} {r.nome_curto or r.id} — {r.nota_regra}" for r in _pela_regra.itertuples())
+        + "."
+    )
+    _anot.to_csv(saida / "variantes_ingeridas_anotadas.csv", index=False)
     tabelas = [
         relatorio.salvar_tabela(
             perfil,
@@ -147,15 +218,20 @@ def executar(
     secoes = [
         (
             "Entrada",
-            f"VCF materno: `{Path(vcf_mae).name}` (amostra {ing['mae']['amostra']}); VCF paterno: `{Path(vcf_pai).name}` (amostra {ing['pai']['amostra']}); "
-            f"laudo do C9orf72: {_laudo_txt(laudo)}; sexo do descendente: {sexo or 'não informado'}; "
-            f"idade atual sem sintomas: {idade_atual if idade_atual is not None else 'não informada'}; motor: {motor}; N = {_n(n)}; seed = {seed}; horizonte = {horizonte:.0f} anos.",
+            (
+                "Arquivos por parentesco: " + "; ".join(f"{f.rotulo} — `{f.arquivo}`" for f in familiares_lidos) + ". "
+                if familiares_lidos
+                else f"VCF materno: `{Path(vcf_mae).name}` (amostra {ing['mae']['amostra']}); VCF paterno: `{Path(vcf_pai).name}` (amostra {ing['pai']['amostra']}); "
+            )
+            + f"laudo do C9orf72: {_laudo_txt(laudo)}; sexo do descendente: {sexo or 'não informado'}; "
+            + f"idade atual sem sintomas: {idade_atual if idade_atual is not None else 'não informada'}; motor: {motor}; N = {_n(n)}; seed = {seed}; horizonte = {horizonte:.0f} anos.",
         ),
         (
             "Qualidade dos dados (TCC 4.2.3)",
             f"- Mãe: {_texto_qualidade(ind['mae'])}.\n- Pai: {_texto_qualidade(ind['pai'])}.\n"
             f"- Base de anotação: {fontes.get('base_real') or 'apenas a tabela curada'}; "
-            f"regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2).",
+            f"regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2)."
+            + txt_regra,
         ),
     ]
     meta_comum = dict(
@@ -169,11 +245,15 @@ def executar(
         versao_parametros=par.versao,
         data_parametros=par.data,
         base_anotacao=fontes,
-        vcf_mae=str(vcf_mae),
-        vcf_pai=str(vcf_pai),
+        vcf_mae=(None if familiares else str(vcf_mae)),
+        vcf_pai=(None if familiares else str(vcf_pai)),
         montagem={"mae": ing["mae"]["montagem"], "pai": ing["pai"]["montagem"]},
         indicadores_qualidade=ind,
         loci_descartados=descartados.variante.tolist(),
+        familiares=[{"parentesco": f.parentesco, "arquivo": f.arquivo} for f in familiares_lidos] or None,
+        linhagens=(
+            {lin: fonte.rotulo for lin, fonte in fontes_linhagem.items()} if fontes_linhagem is not None else None
+        ),
         saida_limpa=removidos,
     )
     if not vetor.empty:
@@ -184,6 +264,111 @@ def executar(
                 "tabela_01b_vetor_dosagem",
                 "Tabela 1b — Vetor genotípico parental: dosagem alélica (0/1/2) por lócus de risco e P(portador) exata; "
                 "lócus com genótipo não determinado num genitor fica marcado como descartado e não entra no cálculo (TCC 4.3)",
+            )
+        )
+    # Linhagens reconstruídas a partir de parentes (módulo linhagem.py). Aditivo: só aparece quando o chamador
+    # passou `familiares`; no caminho clássico mãe + pai nada disto é gravado.
+    if fontes_linhagem is not None:
+        from . import linhagem as _lin
+
+        tabelas.append(
+            relatorio.salvar_tabela(
+                _lin.tabela_linhagens(fontes_linhagem, vetor),
+                saida / "tabelas",
+                "tabela_14_linhagens",
+                "Tabela 14 — Reconstrução de cada linhagem: parente que a sustenta e probabilidade de transmissão "
+                "τ, com a conta explicitada por lócus",
+                "τ é a probabilidade de o descendente receber o alelo de risco por aquela linhagem. Com o "
+                "genótipo do próprio genitor, τ = dosagem/2; com a linhagem reconstruída de avô, avó, tio ou tia, "
+                "τ = (soma das dosagens das fontes / 2) × 1/2, que é a marginalização exata sobre o genótipo não "
+                "observado do genitor.",
+            )
+        )
+        tabelas.append(
+            relatorio.salvar_tabela(
+                _lin.tabela_limitacoes(),
+                saida / "tabelas",
+                "tabela_15_limitacoes_linhagens",
+                "Tabela 15 — Reconstrução por parentes: o que é sustentado pelos dados e o que não é",
+            )
+        )
+        resolucao = "; ".join(
+            f"linhagem {lin}: {f.rotulo}" + ("" if f.tem_dados else " (sem dados)")
+            for lin, f in fontes_linhagem.items()
+        )
+        secoes.append(
+            (
+                "Linhagens materna e paterna",
+                f"{resolucao}. A transmissão de cada linhagem entra no modelo como uma probabilidade τ; quando o "
+                "genitor não tem VCF, τ é obtido marginalizando o genótipo não observado dele a partir do parente "
+                "disponível — marginalização exata, porque o descendente recebe um único alelo de cada linhagem e "
+                "nada mais no modelo depende do genótipo do genitor. Ver a Tabela 14 para a conta por lócus e a "
+                "Tabela 15 para as hipóteses e os limites."
+                + ("\n\n" + "\n".join(f"- {a}" for a in avisos_linhagem) if avisos_linhagem else ""),
+            )
+        )
+
+    # Transmissão do C9orf72 pelo comportamento das repetições (módulo repeticoes.py). Puramente aditivo: só
+    # acrescenta tabelas quando há laudo de repetições, e não altera nenhum número já calculado — a equivalência
+    # entre a transmissão alelo a alelo e a fórmula de dosagem é conferida e registrada na própria tabela.
+    if laudo:
+        from . import repeticoes as _rep
+
+        _alelos_m = _rep.alelos_do_laudo(laudo.get("mae"), par, tabela)
+        _alelos_p = _rep.alelos_do_laudo(laudo.get("pai"), par, tabela)
+        _tab_alelos = _rep.tabela_alelos(laudo, par, tabela)
+        _eq = _rep.teste_equivalencia_com_dosagem(_alelos_m, _alelos_p)
+        tabelas.append(
+            relatorio.salvar_tabela(
+                _tab_alelos,
+                saida / "tabelas",
+                "tabela_11_alelos_c9orf72",
+                "Tabela 11 — Alelos GGGGCC do C9orf72 informados no laudo, por genitor: número de repetições e "
+                "classe pelo limiar de expansão",
+                f"Limiar patogênico: {_tab_alelos.attrs['limiar_patogenico']} repetições; faixa intermediária a "
+                f"partir de {_tab_alelos.attrs['limiar_intermediario']}. Alelo não dimensionado é o segundo alelo "
+                "quando o laudo informa apenas o maior: sabe-se que não é expandido, e nenhuma contagem lhe é atribuída.",
+            )
+        )
+        tabelas.append(
+            relatorio.salvar_tabela(
+                _rep.distribuicao_transmissao(_alelos_m, _alelos_p),
+                saida / "tabelas",
+                "tabela_12_transmissao_c9orf72",
+                "Tabela 12 — Transmissão do C9orf72 alelo a alelo: genótipos possíveis do descendente em número "
+                "de repetições, com suas probabilidades",
+                f"P(portador de ≥ 1 alelo expandido) alelo a alelo = {_eq['p_portador_alelo_a_alelo']:.4f}, idêntica "
+                f"à fórmula de dosagem usada pelo artefato ({_eq['p_portador_por_dosagem']:.4f}; diferença "
+                f"{_eq['diferenca_absoluta']:.2e}). A representação por repetições é mais informativa — acompanha "
+                "alelos intermediários, que a dosagem descarta —, não um resultado diferente.",
+            )
+        )
+        tabelas.append(
+            relatorio.salvar_tabela(
+                _rep.relatorio_limitacoes(par, laudo),
+                saida / "tabelas",
+                "tabela_13_limitacoes_c9orf72",
+                "Tabela 13 — Modelagem do C9orf72 por repetições: o que os dados disponíveis sustentam e o que não "
+                "sustentam (número de repetições, limiar de expansão, idade de início, instabilidade e antecipação)",
+            )
+        )
+        _ant = _rep.parametros_antecipacao(par)
+        secoes.append(
+            (
+                "Transmissão do C9orf72 por número de repetições",
+                f"Alelos do laudo — mãe: {'; '.join(str(a) for a in _alelos_m)}; pai: "
+                f"{'; '.join(str(a) for a in _alelos_p)}. A transmissão é modelada alelo a alelo, com o número de "
+                "repetições conservado, e reproduz exatamente a P(portador) da representação por dosagem "
+                f"(diferença {_eq['diferenca_absoluta']:.0e}); o ganho é descritivo. "
+                + (
+                    f"Antecipação ATIVA: a idade de início do C9orf72 é adiantada em "
+                    f"{_ant['anos_por_geracao']:.1f} ano(s) (ver Tabela 13 para as ressalvas da fonte)."
+                    if _ant["ativo"]
+                    else "Antecipação desligada no YAML (`genes.C9orf72.antecipacao.ativo: false`): a idade de "
+                    "início não é deslocada. A Tabela 13 explica por que o parâmetro vem desligado."
+                )
+                + " A idade de início não é modelada como função do número de repetições: a literatura é "
+                "contraditória e a medida no sangue não prediz o início (Tabela 13).",
             )
         )
     if uteis.empty:
@@ -208,7 +393,7 @@ def executar(
                 "Nenhum lócus de risco utilizável: os lóci de risco encontrados têm genótipo não determinado num dos genitores e foram descartados "
                 "(TCC 4.3). O risco de transmissão dessas variantes não pode ser estimado sem um genótipo válido; o risco populacional de base não é modelado."
             )
-        secoes.append(("Resultado", texto + extra + nota_descarte))
+        secoes.append(("Resultado", texto + extra + nota_descarte + nota_regra))
         rel = relatorio.escrever_relatorio(saida, f"Relatório do artefato — {rotulo or 'caso'}", secoes, tabelas, figs)
         relatorio.escrever_metadados(saida, data=_dt.datetime.now().isoformat(timespec="seconds"), loci=0, **meta_comum)
         return {
@@ -219,6 +404,8 @@ def executar(
             "tabelas": tabelas,
             "figuras": figs,
             "indicadores": ind,
+            "avisos_linhagem": avisos_linhagem,
+            "fontes_linhagem": fontes_linhagem,
         }
     # Camada 2: Rede Bayesiana + Monte Carlo (motor principal + motor cruzado para a aderência)
     loci = loci_de_vetor(vetor, par, sexo=sexo)
@@ -366,7 +553,7 @@ def executar(
         f"- **Combinado (qualquer lócus, independência)**: P(portador de ≥ 1) = {_p(comb['p_portador_qualquer_exato'])}; risco vitalício {_p(comb['p_manifesta_qualquer_exato'])} "
         f"[{_p(comb['p_manifesta_qualquer_q025'])}–{_p(comb['p_manifesta_qualquer_q975'])}]; idade mediana do primeiro início {comb['idade_mediana_primeiro_inicio']:.1f} anos."
     )
-    secoes.append(("Resultado", "\n".join(linhas) + extra + nota_descarte))
+    secoes.append(("Resultado", "\n".join(linhas) + extra + nota_descarte + nota_regra))
     desvio_max = float(np.nanmax(ader[["desvio_manifesta_pymc_em_ep", "desvio_manifesta_numpy_em_ep"]].values))
     # o modelo de cura mista só é ajustado com ≥ 10 eventos e ≥ 1 censura por lócus (sobrevivencia.ajustar_mistura_cura):
     # com N pequeno a Lifelines pode não ajustar nenhum lócus e a coluna erro_rel_pi não existe
@@ -390,11 +577,28 @@ def executar(
         )
     )
     provis = [g.nome for g in par.genes.values() if g.pen_confirmar or g.inicio_confirmar]
+    # variante que a estimativa de penetrância do gene não cobre (YAML `penetrancia_excecoes`) → limitação declarada.
+    # Casa pelo nome da proteína (ClinVar) ou pelo rs (tabela curada, que usa nome curto do tipo "D90A (p.D91A)").
+    excecoes = []
+    for _, l in uteis.iterrows():
+        for exc in par.genes[l.gene].extras.get("penetrancia_excecoes") or []:
+            variante, rs = str(exc.get("variante") or ""), str(exc.get("rs") or "")
+            if (variante and variante in str(l.variante)) or (rs and rs == str(l.rs)):
+                excecoes.append(
+                    f"{l.gene} {l.variante}: {exc.get('nota', '')} (confirmar: {str(exc.get('confirmar', True)).lower()})"
+                )
+    secoes.append(
+        (
+            "Delimitação da personalização",
+            "\n".join(f"- {t}" for t in DELIMITACAO_PERSONALIZACAO),
+        )
+    )
     secoes.append(
         (
             "Limitações desta execução",
             f"Parâmetros provisórios (confirmar: true) em: {', '.join(provis) or 'nenhum'}. Independência entre lóci; sem fatores modificadores; "
-            "penetrância populacional de coortes europeias/norte-americanas; dados sintéticos.",
+            "penetrância populacional de coortes europeias/norte-americanas; dados sintéticos."
+            + (" Aproximação de penetrância: " + "; ".join(excecoes) + "." if excecoes else ""),
         )
     )
     rel = relatorio.escrever_relatorio(saida, f"Relatório do artefato — {rotulo or 'caso'}", secoes, tabelas, figs)
@@ -421,6 +625,8 @@ def executar(
         "tabelas": tabelas,
         "figuras": figs,
         "indicadores": ind,
+        "avisos_linhagem": avisos_linhagem,
+        "fontes_linhagem": fontes_linhagem,
     }
 
 
@@ -722,3 +928,394 @@ def tudo(
     ]
     (saida / "README.md").write_text("\n".join(linhas), encoding="utf-8")
     return {"saida": saida, "consolidado": cons, "avaliacao": av, "sem_locus": sem_locus}
+
+
+# ---------------------------------------------------------------------------
+# Validação estatística (módulo validacao.py) — função aditiva: não altera `executar`, `avaliar` nem `tudo`
+# ---------------------------------------------------------------------------
+ARTEFATOS_VALIDACAO = ("tabelas", "figuras", "relatorio.md", "metadados.json", "coorte_validacao.csv")
+
+
+def validar(
+    saida,
+    n: int = 20_000,
+    sexo: str | None = "F",
+    seed: int = 20261123,
+    repeticoes_cobertura: int = 2_000,
+    repeticoes_robustez: int = 300,
+    taus=(50.0, 60.0, 70.0, 90.0),
+    config=None,
+    figuras: bool = True,
+) -> dict:
+    """Validação estatística sobre coorte sintética de famílias com verdade conhecida.
+
+    Grava Tabelas V1 a V8 e Figuras V1 a V5 em `saida`, além do relatório e dos metadados. Complementa
+    `avaliar` (Tabelas 5 a 9), que trata de aderência, estabilidade, coerência, tempo e sensibilidade a
+    conjuntos de parâmetros.
+    """
+    from . import validacao
+
+    t_ini = time.perf_counter()
+    saida = Path(saida)
+    removidos = _limpar_saida(saida, ARTEFATOS_VALIDACAO)
+    (saida / "tabelas").mkdir(parents=True, exist_ok=True)
+    (saida / "figuras").mkdir(exist_ok=True)
+    par = carregar_parametros(config)
+
+    r = validacao.validar(
+        par,
+        n=n,
+        sexo=sexo,
+        seed=seed,
+        repeticoes_cobertura=repeticoes_cobertura,
+        repeticoes_robustez=repeticoes_robustez,
+        taus=taus,
+    )
+    coorte = r["coorte"]
+    coorte.dados.to_csv(saida / "coorte_validacao.csv", index=False)
+
+    tabelas = [
+        relatorio.salvar_tabela(
+            r["brier"],
+            saida / "tabelas",
+            "tabela_v1_brier",
+            "Tabela V1 — Calibração: Brier Score com censura tratada por IPCW, por horizonte de idade, contra o "
+            "modelo nulo (predição constante) e erro médio de calibração entre as faixas",
+            "escore_de_habilidade_ipa = 1 − BS/BS_nulo: fração do erro quadrático que a personalização elimina em "
+            "relação a não personalizar nada. Brier menor é melhor; IPA maior é melhor.",
+        ),
+        relatorio.salvar_tabela(
+            r["curva_calibracao"],
+            saida / "tabelas",
+            "tabela_v2_curva_calibracao",
+            "Tabela V2 — Curva de calibração: risco predito médio por faixa vs frequência observada na coorte "
+            "sintética, estimada por Kaplan-Meier com IC 95 % (Greenwood)",
+            "Calibração responde se 20 % predito corresponde a 20 % observado; não mede ordenação de risco, que é "
+            "a discriminação da Tabela V3.",
+        ),
+        relatorio.salvar_tabela(
+            pd.concat([r["discriminacao_global"], r["discriminacao_landmark"]], ignore_index=True),
+            saida / "tabelas",
+            "tabela_v3_discriminacao",
+            "Tabela V3 — Discriminação: C-index de Harrell e AUC dependente do tempo (IPCW) em janelas de 10 e 20 "
+            "anos a partir de cada idade de referência",
+            "A AUC de 10 e 20 anos usa desenho de landmark (só descendentes sem evento na idade de referência, "
+            "risco predito condicional a essa idade): medir em t = 10 ou 20 anos de idade seria degenerado, "
+            "porque praticamente não há início de ELA antes dos 30 anos.",
+        ),
+        relatorio.salvar_tabela(
+            r["erro_idade"],
+            saida / "tabelas",
+            "tabela_v4_erro_idade_inicio",
+            "Tabela V4 — Erro de predição da idade de início por gene: erro absoluto médio (MAE), erro mediano, "
+            "viés e RMSE entre a idade predita pelo modelo e a verdadeira da simulação",
+            "Quem não manifesta (curados do modelo de cura mista) e quem foi censurado antes do início não recebem "
+            "idade predita e ficam fora do MAE; as contagens estão nas colunas de exclusão. As colunas "
+            "*_sem_selecao_por_censura repetem a conta sobre todos os que realmente manifestam, isolando o erro do "
+            "modelo do viés que a censura introduz ao cortar os inícios tardios.",
+        ),
+        relatorio.salvar_tabela(
+            r["cobertura"]["resumo"],
+            saida / "tabelas",
+            "tabela_v5_cobertura",
+            "Tabela V5 — Cobertura observada dos intervalos de 95 %, separando intervalo de credibilidade do "
+            "parâmetro, banda pontual da curva F(t) e intervalo amostral de Monte Carlo",
+            "Os três objetos não se confundem: o primeiro cobre a penetrância verdadeira sorteada da prior "
+            "publicada; o segundo é pontual em cada idade (não é banda simultânea da curva inteira); o terceiro "
+            "mede o amostrador, com a penetrância fixa.",
+        ),
+        relatorio.salvar_tabela(
+            r["cobertura"]["cobertura_por_n"],
+            saida / "tabelas",
+            "tabela_v5b_cobertura_por_n",
+            "Tabela V5b — Cobertura do intervalo de credibilidade de 95 % em função do número de sorteios usados "
+            "para estimar seus percentis",
+            "A banda publicada é ela própria estimada por Monte Carlo: com N pequeno os percentis 2,5 e 97,5 ficam "
+            "internos demais e a cobertura real cai abaixo do nominal.",
+        ),
+        relatorio.salvar_tabela(
+            r["divergencia"],
+            saida / "tabelas",
+            "tabela_v6_divergencia_curvas",
+            "Tabela V6 — Divergência entre as curvas F(t) estimadas na coorte sintética e as curvas teóricas: "
+            "distância de Kolmogorov–Smirnov (supremo), área L1 entre as curvas e distância de Wasserstein-1 da "
+            "idade de início",
+            "ks_sup_dif_F está na escala do risco (0,01 = um ponto percentual de discrepância máxima). "
+            "wasserstein_anos está em anos (1,0 = um ano de deslocamento médio da distribuição de início). "
+            "valor_p_ks é o teste de aderência de uma amostra das idades simuladas contra G(t) teórica.",
+        ),
+        relatorio.salvar_tabela(
+            r["robustez"],
+            saida / "tabelas",
+            "tabela_v7_robustez_entrada",
+            "Tabela V7 — Robustez a erros simulados de identificação de variantes: efeito de falsos negativos e "
+            "falsos positivos sobre o risco vitalício estimado",
+            "Erros injetados de propósito no vetor de dosagens para medir sensibilidade; não são erros observados "
+            "em arquivos de pacientes.",
+        ),
+        relatorio.salvar_tabela(
+            r["tornado"],
+            saida / "tabelas",
+            "tabela_v8_tornado",
+            "Tabela V8 — Análise de sensibilidade em tornado: amplitude do risco vitalício combinado quando cada "
+            "parâmetro percorre a faixa publicada para ele",
+            "As faixas vêm das fontes já registradas em config/parametros_literatura.yaml (IC 95 % da penetrância, "
+            "conjuntos alternativos e efeito do sexo); nenhuma variação arbitrária do tipo ±10 % foi usada.",
+        ),
+    ]
+
+    figs = []
+    if figuras:
+        from . import validacao as _v
+
+        figs = [
+            _v.figura_calibracao(r["curva_calibracao"], saida / "figuras" / "figura_v1_calibracao.png"),
+            _v.figura_tornado(r["tornado"], saida / "figuras" / "figura_v2_tornado.png"),
+            _v.figura_robustez(r["robustez"], saida / "figuras" / "figura_v3_robustez.png"),
+            _v.figura_cobertura(r["cobertura"], saida / "figuras" / "figura_v4_cobertura.png"),
+            _v.figura_divergencia(coorte, saida / "figuras" / "figura_v5_divergencia.png"),
+        ]
+
+    bs = r["brier"]
+    disc = r["discriminacao_landmark"]
+    auc = disc[disc.metrica.str.startswith("AUC")]
+    cob = r["cobertura"]["resumo"]
+    rob = r["robustez"]
+    pior_fn = rob[(rob.taxa_falso_positivo == 0) & (rob.taxa_falso_negativo == rob.taxa_falso_negativo.max())].iloc[0]
+    pior_fp = rob[(rob.taxa_falso_negativo == 0) & (rob.taxa_falso_positivo == rob.taxa_falso_positivo.max())].iloc[0]
+    secoes = [
+        (
+            "Desenho do experimento",
+            f"Coorte sintética de {_n(n)} descendentes, sorteados entre as configurações familiares do TCC (4.5) mais "
+            f"uma família sem variante de risco; sexo do descendente {sexo or 'não informado'}; seed {seed}; "
+            f"horizonte de {par.horizonte_anos:.0f} anos; censura à direita pela idade da última avaliação "
+            f"(uniforme em {validacao.CENSURA_PADRAO[0]:.0f}–{validacao.CENSURA_PADRAO[1]:.0f} anos). "
+            "A verdade de cada descendente (genótipo, manifestação e idade de início) vem da simulação com a "
+            "penetrância publicada; a predição do modelo usa apenas as dosagens parentais, como na tela. "
+            "Composição da coorte, distribuição da censura e número de réplicas são escolhas de desenho deste "
+            "experimento de validação, não parâmetros biológicos; penetrâncias, curvas de início, efeito do sexo e "
+            "limiares continuam vindo de `config/parametros_literatura.yaml`.",
+        ),
+        (
+            "Calibração",
+            f"Brier Score no horizonte de {bs.tau.max():.0f} anos: {bs.brier.iloc[-1]:.4f} contra "
+            f"{bs.brier_modelo_nulo.iloc[-1]:.4f} do modelo nulo (escore de habilidade "
+            f"{bs.escore_de_habilidade_ipa.iloc[-1]:.1%}). Erro máximo de calibração entre as faixas: "
+            f"{bs.erro_max_calibracao.max():.4f} em probabilidade. Calibração não é discriminação: aqui se verifica "
+            "se a probabilidade predita corresponde à frequência observada, não se o modelo ordena corretamente "
+            "quem adoece antes.",
+        ),
+        (
+            "Discriminação",
+            f"C-index de Harrell na coorte completa: {r['discriminacao_global'].valor.iloc[0]:.4f}. "
+            f"AUC dependente do tempo: {', '.join(f'{x.valor:.3f} ({x.janela_anos:.0f} anos a partir dos {x.idade_referencia:.0f})' for x in auc.itertuples())}. "
+            "O escore de risco varia apenas com a configuração genotípica dos pais — o modelo não usa ancestralidade "
+            "nem histórico familiar —, então a discriminação possível é a que essa informação permite.",
+        ),
+        (
+            "Cobertura dos intervalos",
+            "; ".join(f"{c.objeto}: {c.cobertura_observada:.1%} ({c.diagnostico})" for c in cob.itertuples()) + ".",
+        ),
+        (
+            "Robustez a erros de entrada",
+            f"Com {pior_fn.taxa_falso_negativo:.0%} de falsos negativos e nenhum falso positivo, o risco vitalício "
+            f"estimado passa de {pior_fn.risco_vitalicio_sem_erro:.1%} para {pior_fn.risco_vitalicio_medio:.1%} "
+            f"({pior_fn.variacao_relativa:+.1%}); com {pior_fp.taxa_falso_positivo:.0%} de falsos positivos e nenhum "
+            f"falso negativo, vai para {pior_fp.risco_vitalicio_medio:.1%} ({pior_fp.variacao_relativa:+.1%}). "
+            "Deixar de identificar uma variante que existe pesa mais do que atribuir uma que não existe, porque o "
+            "risco combinado é dominado pelo lócus de maior penetrância. "
+            f"No tornado, o parâmetro de maior efeito é {r['tornado'].parametro.iloc[0]} "
+            f"(amplitude de {r['tornado'].amplitude.iloc[0]:.1%} no risco combinado).",
+        ),
+        (
+            "Limitações desta validação",
+            "A coorte é sintética e o modelo está corretamente especificado por construção (os dados são gerados "
+            "pelo mesmo modelo que faz a predição): estes números verificam a implementação e a propagação da "
+            "incerteza, não a validade externa do modelo em pacientes reais. A calibração observada não transfere "
+            "para uma população em que a penetrância publicada esteja errada, nem para populações sem coortes de "
+            "referência (ver Limitações do README).",
+        ),
+    ]
+    rel = relatorio.escrever_relatorio(saida, "Validação estatística do artefato", secoes, tabelas, figs)
+    relatorio.escrever_metadados(
+        saida,
+        data=_dt.datetime.now().isoformat(timespec="seconds"),
+        n=n,
+        sexo=sexo,
+        seed=seed,
+        taus=list(taus),
+        repeticoes_cobertura=repeticoes_cobertura,
+        repeticoes_robustez=repeticoes_robustez,
+        configuracoes=[c[0] for c in validacao.CONFIGURACOES_TCC],
+        censura_anos=list(validacao.CENSURA_PADRAO),
+        parametros=str(par.caminho),
+        versao_parametros=par.versao,
+        tempo_total_s=round(time.perf_counter() - t_ini, 2),
+        saida_limpa=removidos,
+    )
+    return {"saida": saida, "relatorio": rel, "tabelas": tabelas, "figuras": figs, **r}
+
+
+# ---------------------------------------------------------------------------
+# Modelo de Cox como comparação (módulo cox.py) — função aditiva
+# ---------------------------------------------------------------------------
+ARTEFATOS_COX = ("tabelas", "figuras", "relatorio.md", "metadados.json", "curvas_comparacao.csv")
+
+
+def comparar_cox(
+    vcf_mae,
+    vcf_pai,
+    saida,
+    sexo: str | None = "F",
+    n: int = 30_000,
+    seed: int = 42,
+    config=None,
+    tabela_variantes=None,
+    horizonte: float | None = None,
+    laudo_c9orf72: dict | None = None,
+    base_clinvar=None,
+    figuras: bool = True,
+) -> dict:
+    """Ajusta o modelo de Cox na coorte sintética do casal e compara com o modelo de cura mista.
+
+    A camada 1 (ingestão, anotação, vetor de dosagens) e a camada 2 (Monte Carlo) são as mesmas de `executar`:
+    aqui só se encadeiam as funções existentes e se acrescenta a comparação. O modelo de cura mista continua
+    sendo o do artefato; o Cox entra como termo de comparação.
+    """
+    from . import cox as _cox
+
+    t_ini = time.perf_counter()
+    saida = Path(saida)
+    removidos = _limpar_saida(saida, ARTEFATOS_COX)
+    (saida / "tabelas").mkdir(parents=True, exist_ok=True)
+    (saida / "figuras").mkdir(exist_ok=True)
+    par = carregar_parametros(config)
+    horizonte = float(horizonte or par.horizonte_anos)
+    regioes = ingestao.carregar_regioes()
+    tabela = anotacao.tabela_anotacao(base_real=base_clinvar, curada=tabela_variantes)
+    laudo = {k: v for k, v in (laudo_c9orf72 or {}).items() if v is not None}
+
+    mae = anotacao.anotar(ingestao.ler_vcf(vcf_mae, regioes, par.filtro_qualidade), tabela, par.limiar_repeticoes)
+    pai = anotacao.anotar(ingestao.ler_vcf(vcf_pai, regioes, par.filtro_qualidade), tabela, par.limiar_repeticoes)
+    vetor = genotipo.vetor_dosagem(mae, pai, par, laudo_c9orf72=laudo, tabela=tabela)
+    if vetor[~vetor.descartado].empty:
+        raise ValueError(
+            "nenhum lócus de risco utilizável nos dois VCFs: sem variação genotípica não há coorte em que ajustar "
+            "o modelo de Cox"
+        )
+    loci = loci_de_vetor(vetor, par, sexo=sexo)
+    res = simular_numpy(loci, n=n, seed=seed)
+    res.sexo = sexo
+
+    comp = _cox.comparar(res, horizonte=horizonte)
+    comp["curvas"].to_csv(saida / "curvas_comparacao.csv", index=False)
+
+    tabelas = [
+        relatorio.salvar_tabela(
+            comp["coeficientes"],
+            saida / "tabelas",
+            "tabela_c1_cox_coeficientes",
+            "Tabela C1 — Modelo de Cox ajustado na coorte sintética: coeficientes, razão de riscos (HR) e IC 95 % "
+            "por dosagem alélica do descendente",
+            "A razão de riscos é relativa: diz quanto o risco instantâneo muda por cópia do alelo, não qual é o "
+            "risco absoluto de manifestar a doença, que é o que o artefato entrega.",
+        ),
+        relatorio.salvar_tabela(
+            comp["riscos_proporcionais"],
+            saida / "tabelas",
+            "tabela_c2_riscos_proporcionais",
+            "Tabela C2 — Teste de riscos proporcionais pelos resíduos de Schoenfeld escalonados",
+            "Valor-p baixo indica que a razão de riscos muda ao longo do tempo, contrariando a hipótese central "
+            "do modelo de Cox. Sob penetrância incompleta isso é esperado.",
+        ),
+        relatorio.salvar_tabela(
+            comp["por_estrato"],
+            saida / "tabelas",
+            "tabela_c3_comparacao_por_estrato",
+            "Tabela C3 — Comparação por estrato genotípico: S(∞) verdadeiro, estimado pelo modelo de cura mista e "
+            "pelo Cox, e erro máximo de cada um em relação à curva teórica",
+        ),
+        relatorio.salvar_tabela(
+            _cox.diferencas_entre_abordagens(comp),
+            saida / "tabelas",
+            "tabela_c4_diferencas_entre_abordagens",
+            "Tabela C4 — Diferenças entre o modelo de cura mista do artefato e o modelo de Cox: o que cada um "
+            "estima, o que pressupõe e o que isso significa para o aconselhamento",
+        ),
+    ]
+    figs = [_cox.figura_comparacao(comp["curvas"], saida / "figuras" / "figura_c1_comparacao.png")] if figuras else []
+
+    r = comp["resumo"].iloc[0]
+    ph = comp["riscos_proporcionais"]
+    coef = comp["coeficientes"]
+    secoes = [
+        (
+            "Configuração",
+            f"Coorte sintética de {_n(n)} fecundações do mesmo casal (seed {seed}, sexo do descendente "
+            f"{sexo or 'não informado'}, horizonte {horizonte:.0f} anos), gerada pelo mesmo Monte Carlo que alimenta "
+            f"o restante do artefato. Lóci: {', '.join(l.rotulo for l in loci)}. Covariáveis do Cox: dosagem "
+            f"alélica 0/1/2 do descendente em cada lócus. Eventos observados: {_n(r.eventos)} de {_n(r.n)}.",
+        ),
+        (
+            "Resultado do modelo de Cox",
+            "; ".join(
+                f"{c.covariavel}: HR = {c.razao_de_riscos_hr:.2f} [{c.hr_ic95_inf:.2f}–{c.hr_ic95_sup:.2f}]"
+                for c in coef.itertuples()
+            )
+            + f". Índice de concordância do Cox: {r.concordancia_cox:.4f}.",
+        ),
+        (
+            "Pressuposto de riscos proporcionais",
+            (
+                "O teste de Schoenfeld **rejeita** a hipótese de riscos proporcionais ("
+                + "; ".join(f"{p.covariavel}: p = {p.valor_p:.2e}" for p in ph.itertuples())
+                + "). Era o esperado: sob penetrância incompleta a razão de riscos entre portadores e não "
+                "portadores não é constante — ela sobe na faixa de início e cai depois, porque a fração que nunca "
+                "manifesta esvazia o grupo em risco. A comparação abaixo, portanto, **não autoriza** concluir que "
+                "um modelo é melhor que o outro pelos números de ajuste: o Cox está sendo aplicado fora do seu "
+                "pressuposto."
+                if bool(r.riscos_proporcionais_rejeitados)
+                else "O teste de Schoenfeld não rejeita a hipótese de riscos proporcionais nesta coorte ("
+                + "; ".join(f"{p.covariavel}: p = {p.valor_p:.3f}" for p in ph.itertuples())
+                + ")."
+            ),
+        ),
+        (
+            "Comparação com o modelo de cura mista",
+            f"Erro máximo médio em relação à curva teórica, entre os {int(r.estratos)} estratos genotípicos: "
+            f"{r.erro_max_medio_cura_mista:.4f} para o modelo de cura mista e {r.erro_max_medio_cox:.4f} para o Cox; "
+            f"o modelo de cura mista fica mais próximo da verdade em {int(r.estratos_em_que_a_cura_mista_fica_mais_perto)} "
+            f"estratos. A diferença estrutural aparece no estrato sem alelo de risco: a verdade é S(t) ≡ 1 (risco "
+            "nulo), e o modelo de cura mista a reproduz, enquanto o Cox não consegue — por construção ele aplica o "
+            "risco de base a todo mundo e só o escala por exp(βx), nunca o zera. Ver a Tabela C4 para o quadro "
+            "completo das diferenças.",
+        ),
+        (
+            "Limitações desta comparação",
+            "A coorte é sintética e gerada pelo próprio modelo de cura mista, o que favorece esse modelo por "
+            "construção; o resultado mostra coerência interna da implementação, não superioridade empírica em "
+            "dados reais. O Cox foi ajustado sem estratificação e sem termos dependentes do tempo, que poderiam "
+            "acomodar parte da não proporcionalidade. O modelo de cura mista do artefato permanece inalterado: o "
+            "Cox é acréscimo comparativo.",
+        ),
+    ]
+    rel = relatorio.escrever_relatorio(
+        saida, "Modelo de Cox como comparação ao modelo de cura mista", secoes, tabelas, figs
+    )
+    relatorio.escrever_metadados(
+        saida,
+        data=_dt.datetime.now().isoformat(timespec="seconds"),
+        n=n,
+        seed=seed,
+        sexo=sexo,
+        horizonte=horizonte,
+        vcf_mae=str(vcf_mae),
+        vcf_pai=str(vcf_pai),
+        laudo_c9orf72=laudo or None,
+        loci=[l.rotulo for l in loci],
+        covariaveis=comp["cox"].covariaveis_,
+        riscos_proporcionais_rejeitados=bool(r.riscos_proporcionais_rejeitados),
+        tempo_total_s=round(time.perf_counter() - t_ini, 2),
+        saida_limpa=removidos,
+    )
+    return {"saida": saida, "relatorio": rel, "tabelas": tabelas, "figuras": figs, "res": res, **comp}

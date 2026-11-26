@@ -20,6 +20,3 @@ snp_result_*.txt
 *.tmp
 *.log
 .DS_Store
-# sessões de agentes
-.claude/
-.codex/

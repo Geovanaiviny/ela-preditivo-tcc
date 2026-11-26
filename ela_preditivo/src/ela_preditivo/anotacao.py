@@ -20,10 +20,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 
-from . import DIR_DADOS, DIR_DADOS_BRUTOS, GENES
+from . import DIR_CONFIG, DIR_DADOS, DIR_DADOS_BRUTOS, GENES
 
 CAMINHO_TABELA = DIR_DADOS / "variantes_curadas.csv"
+CAMINHO_PARAMETROS = DIR_CONFIG / "parametros_literatura.yaml"
+CLASSES_PATOGENICAS = ("pathogenic", "likely pathogenic")
+MARCA_PENDENTE = "regra qualificada pendente"
 CLASSES = ("risco", "vus", "conflitante", "benigna", "nao_anotada", "intermediaria", "normal", "nao_classificada")
 LIMIAR_PADRAO = {"patogenico": 30, "intermediario": 24}
 # Nomes de arquivo reconhecidos em DIR_DADOS_BRUTOS, em ordem de preferência
@@ -59,6 +63,11 @@ COLUNAS_TABELA = [
     "metodo_dbsnp",
     "citacao",
     "conferido_em",
+    "fenotipos",  # PhenotypeList / CLNDN
+    "proporcao_patogenica",  # fração de Pathogenic + Likely pathogenic na abertura do conflito
+    "heranca_declarada",  # modo de herança declarado num fenótipo de ELA: dominante, recessiva, ambas
+    "regra_qualificada",  # True quando a classe `risco` veio da regra qualificada para conflitantes
+    "nota_regra",  # rastreabilidade da regra: abertura do conflito, proporção, herança usada ou motivo da recusa
     "fonte",
 ]
 
@@ -99,7 +108,94 @@ def estrelas_de_revstat(revstat) -> int:
     return 0
 
 
-def _completar_colunas(t: pd.DataFrame, fonte: str) -> pd.DataFrame:
+def regra_conflitante_padrao(config: str | Path | None = None) -> dict:
+    """Bloco `regra_conflitante` do YAML de parâmetros. Sem o bloco (ou sem o arquivo) a regra fica desligada."""
+    caminho = Path(config) if config else CAMINHO_PARAMETROS
+    if not caminho.exists():
+        return {}
+    with open(caminho, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    return dict(cfg.get("regra_conflitante") or {})
+
+
+def _vazio(valor) -> bool:
+    return valor is None or (isinstance(valor, float) and np.isnan(valor)) or not str(valor).strip()
+
+
+def proporcao_patogenica(conflito) -> float:
+    """Fração de Pathogenic + Likely pathogenic entre as classificações contadas na abertura do conflito.
+
+    Aceita o formato da base consolidada ("Pathogenic (5)|Likely pathogenic (9)|Uncertain significance (5)") e o do
+    CLNSIGCONF do VCF ("Pathogenic(5)|Likely_pathogenic(9)|..."). Só os nomes exatos "Pathogenic" e "Likely
+    pathogenic" contam como patogênicos; todas as contagens entram no total. NaN sem abertura.
+    """
+    if _vazio(conflito):
+        return float("nan")
+    pares = re.findall(r"([A-Za-z][A-Za-z_ ,/\-]*?)\s*\((\d+)\)", str(conflito))
+    total = sum(int(n) for _, n in pares)
+    if not total:
+        return float("nan")
+    patogenicas = sum(int(n) for nome, n in pares if nome.strip().replace("_", " ").lower() in CLASSES_PATOGENICAS)
+    return patogenicas / total
+
+
+def heranca_declarada(fenotipos) -> str | None:
+    """Modo de herança declarado num fenótipo de ELA do PhenotypeList (ou CLNDN): "dominante", "recessiva", "ambas"
+    quando os dois aparecem, ou None. Fenótipos que não são ELA (ex.: demência frontotemporal) não contam."""
+    if _vazio(fenotipos):
+        return None
+    modos = set()
+    for item in re.split(r"[|;]", str(fenotipos).replace("_", " ")):
+        t = item.lower()
+        if "amyotrophic lateral sclerosis" not in t:
+            continue
+        if "autosomal dominant" in t:
+            modos.add("dominante")
+        if "autosomal recessive" in t:
+            modos.add("recessiva")
+    if not modos:
+        return None
+    return "ambas" if len(modos) == 2 else modos.pop()
+
+
+def _aplicar_regra_conflitante(t: pd.DataFrame, regra: dict | None) -> None:
+    """Regra qualificada (TCC 4.2.2), aplicada no lugar às linhas de classe `conflitante`.
+
+    Condições: (a) proporção de Pathogenic/Likely pathogenic na abertura do conflito acima de `maioria_minima`
+    (`estrita: true` → estritamente maior); (b) herança declarada num fenótipo de ELA (`exigir_heranca_declarada`).
+    Modo único declarado → classe `risco`, `regra_qualificada = True` e, se a tabela não trouxer herança, a declarada.
+    Os dois modos declarados → fica pendente (`nota_regra` começa com MARCA_PENDENTE) até a mescla com a tabela
+    curada, em `tabela_anotacao`. Bloco vazio → nada muda.
+    """
+    regra = regra_conflitante_padrao() if regra is None else regra
+    if not regra:
+        return
+    minimo = float(regra.get("maioria_minima", 0.5))
+    estrita = bool(regra.get("estrita", True))
+    exigir = bool(regra.get("exigir_heranca_declarada", True))
+    prop = pd.to_numeric(t["proporcao_patogenica"], errors="coerce")
+    maioria = ((prop > minimo) if estrita else (prop >= minimo)).fillna(False)
+    declarada = t["heranca_declarada"]
+    com_heranca = declarada.notna() if exigir else pd.Series(True, index=t.index)
+    for i in t.index[(t["classe"] == "conflitante") & maioria & com_heranca]:
+        abertura = f"{t.at[i, 'conflito']}; {100 * float(prop[i]):.0f} % patogênico ou provavelmente patogênico"
+        modo = declarada[i] if isinstance(declarada[i], str) else None
+        if modo == "ambas":
+            t.at[i, "nota_regra"] = (
+                f"{MARCA_PENDENTE}: PhenotypeList declara os dois modos de herança; "
+                f"depende da tabela curada ({abertura})"
+            )
+            continue
+        t.at[i, "classe"], t.at[i, "regra_qualificada"] = "risco", True
+        if not isinstance(t.at[i, "heranca"], str) and modo:
+            t.at[i, "heranca"] = modo
+        t.at[i, "nota_regra"] = (
+            f"classe risco pela regra qualificada para classificação conflitante (TCC 4.2.2): {abertura}; "
+            f"herança declarada no PhenotypeList: {modo or 'não exigida'}"
+        )
+
+
+def _completar_colunas(t: pd.DataFrame, fonte: str, regra: dict | None = None) -> pd.DataFrame:
     for c in COLUNAS_TABELA:
         if c not in t.columns:
             t[c] = None
@@ -108,15 +204,20 @@ def _completar_colunas(t: pd.DataFrame, fonte: str) -> pd.DataFrame:
     t["posicao_grch38"] = pd.to_numeric(t["posicao_grch38"], errors="coerce").fillna(-1).astype(int)
     t["estrelas"] = pd.to_numeric(t["estrelas"], errors="coerce").fillna(0).astype(int)
     t["classe"] = t["clnsig"].map(classificar_clnsig)
+    t["proporcao_patogenica"] = t["conflito"].map(proporcao_patogenica)
+    t["heranca_declarada"] = t["fenotipos"].map(heranca_declarada)
+    t["regra_qualificada"] = False
+    t["nota_regra"] = None
+    _aplicar_regra_conflitante(t, regra)
     return t[COLUNAS_TABELA + ["classe"]]
 
 
-def carregar_tabela_curada(caminho: str | Path | None = None) -> pd.DataFrame:
+def carregar_tabela_curada(caminho: str | Path | None = None, regra: dict | None = None) -> pd.DataFrame:
     """Tabela curada (`data/variantes_curadas.csv`): poucas variantes públicas com herança e citação conferidas à mão.
     O caminho lido fica em `attrs["caminho"]` (metadados da execução)."""
     caminho = Path(caminho) if caminho else CAMINHO_TABELA
     t = pd.read_csv(caminho, dtype={"cromossomo": str, "rs": str, "variation_id_clinvar": str})
-    t = _completar_colunas(t, "tabela_curada").reset_index(drop=True)
+    t = _completar_colunas(t, "tabela_curada", regra).reset_index(drop=True)
     t.attrs["caminho"] = str(caminho)
     return t
 
@@ -198,6 +299,11 @@ def anotar(
         "anotada",
         "fonte_anotacao",
         "limiar_patogenico",
+        "fenotipos",
+        "proporcao_patogenica",
+        "heranca_declarada",
+        "regra_qualificada",
+        "nota_regra",
     ]
     saida = []
     snv = tabela[tabela.tipo != "repeticao"]
@@ -233,6 +339,11 @@ def anotar(
                         "revstat": r.revstat,
                         "n_submissores": r.n_submissores,
                         "conflito": r.conflito,
+                        "fenotipos": r.fenotipos,
+                        "proporcao_patogenica": r.proporcao_patogenica,
+                        "heranca_declarada": r.heranca_declarada if isinstance(r.heranca_declarada, str) else None,
+                        "regra_qualificada": bool(r.regra_qualificada),
+                        "nota_regra": r.nota_regra if isinstance(r.nota_regra, str) else None,
                         "heranca": r.heranca if isinstance(r.heranca, str) else None,
                         "nome_curto": r.nome_curto if isinstance(r.nome_curto, str) else None,
                         "hgvs_p": r.hgvs_p,
@@ -240,7 +351,7 @@ def anotar(
                         "allele_id": r.allele_id,
                         "freq_alfa": r.freq_alfa,
                         "citacao": r.citacao,
-                        "classe": classificar_clnsig(r.clnsig),
+                        "classe": r.classe,  # classe final da tabela (inclui a regra qualificada)
                     }
                 )
         saida.append(a)
@@ -384,7 +495,9 @@ def _nome_curto_de(name: pd.Series) -> pd.Series:
     return p.where(p.notna(), c.where(c.notna(), name))
 
 
-def carregar_variant_summary(caminho: str | Path, genes=GENES, montagem: str = "GRCh38") -> pd.DataFrame:
+def carregar_variant_summary(
+    caminho: str | Path, genes=GENES, montagem: str = "GRCh38", regra: dict | None = None
+) -> pd.DataFrame:
     """Converte `variant_summary.txt` (TSV do ClinVar), `clinvar_ela_4genes.csv` (o mesmo, filtrado) ou
     `base_consolidada_ela.csv` (o mesmo + colunas do VCF e do casamento com o dbSNP, TCC 4.2.2) para o formato da
     tabela de anotação, filtrando pelos genes-alvo e pela montagem. Registros sem posição em VCF (ex.: microssatélites
@@ -426,6 +539,7 @@ def carregar_variant_summary(caminho: str | Path, genes=GENES, montagem: str = "
             "conflito": (
                 df[col["classificacaoconflitante"]].replace("", None) if "classificacaoconflitante" in col else None
             ),
+            "fenotipos": (df[col["phenotypelist"]].replace("", None) if "phenotypelist" in col else None),
             "heranca": None,
             "tipo": np.where((ref.str.len() == 1) & (alt.str.len() == 1), "snv", "indel"),
             "repeticoes_min": None,
@@ -446,11 +560,11 @@ def carregar_variant_summary(caminho: str | Path, genes=GENES, montagem: str = "
     out = out.sort_values("estrelas", ascending=False).drop_duplicates(
         ["cromossomo", "posicao_grch38", "ref", "alt"], keep="first"
     )
-    out = _completar_colunas(out, "clinvar_base_consolidada" if consolidada else "clinvar_variant_summary")
+    out = _completar_colunas(out, "clinvar_base_consolidada" if consolidada else "clinvar_variant_summary", regra)
     return out.sort_values(["cromossomo", "posicao_grch38", "alt"]).reset_index(drop=True)
 
 
-def carregar_clinvar_vcf(caminho: str | Path, genes=GENES) -> pd.DataFrame:
+def carregar_clinvar_vcf(caminho: str | Path, genes=GENES, regra: dict | None = None) -> pd.DataFrame:
     """Converte `clinvar*.vcf` (projeção do ClinVar sobre o VCF 4.1, sem amostras, QUAL e FILTER nulos; TCC 4.2.2)
     para o formato da tabela de anotação. A coluna ID traz o VariationID; o rs vem de INFO/RS."""
     caminho = Path(caminho)
@@ -492,6 +606,7 @@ def carregar_clinvar_vcf(caminho: str | Path, genes=GENES) -> pd.DataFrame:
                         len(str(info.get("CLNSIGSCV", "")).split("|")) if info.get("CLNSIGSCV") else None
                     ),
                     "conflito": info.get("CLNSIGCONF"),
+                    "fenotipos": info.get("CLNDN"),
                     "heranca": None,
                     "tipo": ("snv" if len(ref) == 1 and len(alt) == 1 else "indel"),
                     "repeticoes_min": None,
@@ -504,40 +619,69 @@ def carregar_clinvar_vcf(caminho: str | Path, genes=GENES) -> pd.DataFrame:
     out = out.sort_values("estrelas", ascending=False).drop_duplicates(
         ["cromossomo", "posicao_grch38", "ref", "alt"], keep="first"
     )
-    out = _completar_colunas(out, "clinvar_vcf")
+    out = _completar_colunas(out, "clinvar_vcf", regra)
     return out.sort_values(["cromossomo", "posicao_grch38", "alt"]).reset_index(drop=True)
 
 
-def carregar_base_real(caminho: str | Path | None = None, genes=GENES) -> pd.DataFrame | None:
-    """Carrega a base real pelo tipo do arquivo (`.vcf`/`.vcf.gz` ou tabela). Sem arquivo → None."""
+def carregar_base_real(
+    caminho: str | Path | None = None, genes=GENES, regra: dict | None = None
+) -> pd.DataFrame | None:
+    """Carrega a base real pelo tipo do arquivo (`.vcf`/`.vcf.gz` ou tabela). Sem arquivo → None.
+    `regra`: bloco `regra_conflitante`; None lê o YAML padrão."""
     caminho = Path(caminho) if caminho else localizar_base_real()
     if caminho is None:
         return None
     df = (
-        carregar_clinvar_vcf(caminho, genes)
+        carregar_clinvar_vcf(caminho, genes, regra)
         if (".vcf" in caminho.suffixes or caminho.suffix == ".gz")
-        else carregar_variant_summary(caminho, genes)
+        else carregar_variant_summary(caminho, genes, regra=regra)
     )
     df.attrs["base"] = identificar_base(caminho)  # rastreabilidade da versão usada (TCC 4.2; atualizacao.py)
     return df
 
 
+def _resolver_pendente(real: pd.DataFrame, i, rotulo: str) -> None:
+    """Linha pendente da regra qualificada (os dois modos declarados): aceita se a tabela curada define a herança;
+    senão fica `conflitante` e o caso é reportado (aviso + `nota_regra`)."""
+    nota = str(real.at[i, "nota_regra"] or "")
+    if not nota.startswith(MARCA_PENDENTE):
+        return
+    if isinstance(real.at[i, "heranca"], str):
+        real.at[i, "classe"], real.at[i, "regra_qualificada"] = "risco", True
+        real.at[i, "nota_regra"] = (
+            nota.replace(
+                MARCA_PENDENTE, "classe risco pela regra qualificada para classificação conflitante (TCC 4.2.2)"
+            )
+            + f"; herança da tabela curada: {real.at[i, 'heranca']}"
+        )
+    else:
+        real.at[i, "nota_regra"] = (
+            "não aceita pela regra qualificada: PhenotypeList declara os dois modos de herança e a tabela curada "
+            "não define a herança (caso reportado); " + nota.split(": ", 1)[-1]
+        )
+        warnings.warn(f"{rotulo}: {real.at[i, 'nota_regra']}", stacklevel=3)
+
+
 def tabela_anotacao(
-    base_real: str | Path | pd.DataFrame | None | bool = None, curada: str | Path | pd.DataFrame | None = None
+    base_real: str | Path | pd.DataFrame | None | bool = None,
+    curada: str | Path | pd.DataFrame | None = None,
+    regra: dict | None = None,
 ) -> pd.DataFrame:
     """Tabela de anotação usada pelo pipeline: ClinVar real (se disponível) + tabela curada.
 
     - `base_real`: caminho, DataFrame, `None` (procura em `DIR_DADOS_BRUTOS`) ou `False` (só a tabela curada).
     - Linhas presentes nas duas fontes: ficam com a classificação e as estrelas do ClinVar; a tabela curada contribui
       com `heranca`, `nome_curto` (se o ClinVar não trouxer proteína), `citacao` e, quando a classificação difere,
-      com as colunas `clnsig_curada`/`divergencia_curada` (a classe segue o ClinVar, TCC 4.2.2).
+      com as colunas `clnsig_curada`/`divergencia_curada` (a classe segue o ClinVar, TCC 4.2.2, inclusive a regra
+      qualificada para conflitantes).
+    - `regra`: bloco `regra_conflitante` do YAML; None lê o YAML padrão; `{}` desliga a regra.
     - Linhas só da tabela curada (ex.: expansão do C9orf72) entram como estão.
     """
-    cur = curada if isinstance(curada, pd.DataFrame) else carregar_tabela_curada(curada)
+    cur = curada if isinstance(curada, pd.DataFrame) else carregar_tabela_curada(curada, regra)
     real = (
         None
         if base_real is False
-        else (base_real if isinstance(base_real, pd.DataFrame) else carregar_base_real(base_real))
+        else (base_real if isinstance(base_real, pd.DataFrame) else carregar_base_real(base_real, regra=regra))
     )
     if real is None:
         t = cur.copy()
@@ -557,13 +701,17 @@ def tabela_anotacao(
         i = idx[k]
         if isinstance(r.heranca, str):
             real.loc[i, "heranca"] = r.heranca
+        _resolver_pendente(real, i, f"{r.gene} {r.nome_curto}")
         if not isinstance(real.loc[i, "nome_curto"], str) or not str(real.loc[i, "nome_curto"]).startswith("p."):
             real.loc[i, "nome_curto"] = r.nome_curto
         real.loc[i, "citacao"] = f"{real.loc[i, 'citacao']}; tabela curada: {r.citacao}"
-        if classificar_clnsig(r.clnsig) != classificar_clnsig(real.loc[i, "clnsig"]):
+        # compara com a classe FINAL do ClinVar (já com a regra qualificada aplicada), e não com a classe crua:
+        # uma conflitante promovida a risco pela regra deixa de divergir da tabela curada que já a dava como risco
+        if classificar_clnsig(r.clnsig) != real.loc[i, "classe"]:
             real.loc[i, "clnsig_curada"] = r.clnsig
             real.loc[i, "divergencia_curada"] = (
-                f"tabela curada: {r.clnsig} ({classificar_clnsig(r.clnsig)}); ClinVar: {real.loc[i, 'clnsig']} ({classificar_clnsig(real.loc[i, 'clnsig'])}); prevalece o ClinVar"
+                f"tabela curada: {r.clnsig} ({classificar_clnsig(r.clnsig)}); "
+                f"ClinVar: {real.loc[i, 'clnsig']} ({real.loc[i, 'classe']}); prevalece o ClinVar"
             )
             warnings.warn(f"{r.gene} {r.nome_curto}: {real.loc[i, 'divergencia_curada']}", stacklevel=2)
     if so_curada:

@@ -25,12 +25,17 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Interface web de tela única (opcional): Flask é o backend documentado no artigo de referência.
+interface = ["flask>=3"]
 
 [project.scripts]
 ela-preditivo = "ela_preditivo.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+ela_preditivo = ["interface/templates/*.html", "interface/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

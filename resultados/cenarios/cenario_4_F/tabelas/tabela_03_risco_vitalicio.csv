@@ -1,0 +1,3 @@
+gene,variante,heranca,dosagem_mae,dosagem_pai,p_portador_exato,p_portador_mc,penetrancia_media,penetrancia_q025,penetrancia_q975,p_manifesta_exato,p_manifesta_mc,p_manifesta_q025,p_manifesta_q975,idade_mediana_exata,idade_mediana_mc,idade_p10_mc,idade_p90_mc
+SOD1,SOD1 p.Asp91Ala,recessiva,1,1,0.25,0.2513,0.5387262992281477,0.32667906037142225,0.7436000715846176,0.13468157480703694,0.1354,0.08166976509285556,0.1859000178961544,50.86727434356482,50.744661778875326,35.68121345238943,63.24336519432672
+—,qualquer lócus,independência,,,0.25,0.2513,,,,0.1346815748070369,0.1354,0.08245651777820522,0.18633578531275397,,50.744661778875326,,

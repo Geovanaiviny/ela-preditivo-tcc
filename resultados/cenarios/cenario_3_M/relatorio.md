@@ -10,7 +10,11 @@ VCF materno: `cenario_3_mae.vcf` (amostra MAE); VCF paterno: `cenario_3_pai.vcf`
 
 - Mãe: montagem GRCh38 (coerente); 5/7 registros aprovados (71%); 2 aprovados encontrados na base de anotação (40%; estado de revisão 2★: 2); classes {'nao_anotada': 3, 'benigna': 1, 'risco': 1}; significado incerto: 0 (0% das anotadas); classificação conflitante: 0 (0%); risco com frequência > 1%: 0.
 - Pai: montagem GRCh38 (coerente); 5/7 registros aprovados (71%); 2 aprovados encontrados na base de anotação (40%; estado de revisão 2★: 2); classes {'nao_anotada': 3, 'benigna': 1, 'risco': 1}; significado incerto: 0 (0% das anotadas); classificação conflitante: 0 (0%); risco com frequência > 1%: 0.
-- Base de anotação: clinvar_base_consolidada; regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2).
+- Base de anotação: clinvar_base_consolidada; regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2). Classificação conflitante só sustenta risco pela regra qualificada: mais da metade das classificações contadas na abertura do conflito é patogênica ou provavelmente patogênica e o fenótipo de ELA declara o modo de herança.
+
+## Transmissão do C9orf72 por número de repetições
+
+Alelos do laudo — mãe: 45 repetições (expandida (patogênica)); não dimensionado (normal); pai: não dimensionado (normal); não dimensionado (normal). A transmissão é modelada alelo a alelo, com o número de repetições conservado, e reproduz exatamente a P(portador) da representação por dosagem (diferença 0e+00); o ganho é descritivo. Antecipação desligada no YAML (`genes.C9orf72.antecipacao.ativo: false`): a idade de início não é deslocada. A Tabela 13 explica por que o parâmetro vem desligado. A idade de início não é modelada como função do número de repetições: a literatura é contraditória e a medida no sangue não prediz o início (Tabela 13).
 
 ## Resultado
 
@@ -20,7 +24,16 @@ VCF materno: `cenario_3_mae.vcf` (amostra MAE); VCF paterno: `cenario_3_pai.vcf`
 
 ## Verificações
 
-Aderência: maior desvio entre Monte Carlo e valor exato = 1.26 erros padrão (limite usual: 4). Coerência: risco vitalício por Kaplan-Meier = SOD1 p.Ala5Val: 26.4%, C9orf72 expansão GGGGCC: 16.9%, qualquer lócus: 38.8%. Recuperação Lifelines: erro relativo máximo em π = 1.2%. Tempo: 6.5 s no total (pymc: 3.37 s; motor cruzado: 0.00 s).
+Aderência: maior desvio entre Monte Carlo e valor exato = 1.26 erros padrão (limite usual: 4). Coerência: risco vitalício por Kaplan-Meier = SOD1 p.Ala5Val: 26.4%, C9orf72 expansão GGGGCC: 16.9%, qualquer lócus: 38.8%. Recuperação Lifelines: erro relativo máximo em π = 1.2%. Tempo: 4.5 s no total (pymc: 2.11 s; motor cruzado: 0.00 s).
+
+## Delimitação da personalização
+
+- A personalização vem exclusivamente dos dados individuais informados: as variantes de risco identificadas nos VCFs dos dois genitores, o laudo de repetições do C9orf72 e os dados cadastrais do descendente (sexo e idade atual). Nada além disso entra no cálculo.
+- Genótipo dos pais não é histórico familiar. O artefato usa o genótipo dos dois genitores, que é informação genética da família, mas NÃO usa histórico familiar de doença — quem adoeceu, com que idade, em quantas gerações. Esses dados não são coletados nem participam de nenhum cálculo.
+- Ancestralidade NÃO é avaliada. O artefato não infere nem utiliza ancestralidade genética. As penetrâncias e as curvas de idade de início vêm de coortes europeias e norte-americanas e são aplicadas igualmente a qualquer pessoa, sem ajuste populacional; não há coortes brasileiras entre as fontes.
+- Os lóci são combinados sob hipótese de independência entre genes, 1 − ∏(1 − P_g). Oligogenia, epistasia, fatores modificadores, mosaicismo, variantes de novo e faseamento não são modelados.
+- A coorte da camada de sobrevivência é sintética, gerada pelo próprio Monte Carlo a partir dos parâmetros da literatura; não são dados clínicos observados.
+- Em resumo: o resultado é personalizado no sentido de ser específico do casal e do descendente informados — não no sentido de incorporar o perfil familiar e ancestral completo do indivíduo.
 
 ## Limitações desta execução
 
@@ -30,18 +43,18 @@ Parâmetros provisórios (confirmar: true) em: C9orf72, TARDBP. Independência e
 
 **Tabela 1 — Variantes aprovadas no filtro de qualidade e sua anotação, por genitor**
 
-| amostra | gene | cromossomo | posicao | ref | alt | id | tipo | dosagem | repeticoes | classe | clnsig | estrelas | nome_curto | heranca | fonte_anotacao |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| MAE | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |
-| MAE | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| MAE | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| MAE | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos |
-| MAE | SOD1 | 21 | 31659783 | C | T | rs121912442 | snv | 0 |  | risco | Pathogenic | 2 | p.Ala5Val | dominante | clinvar_base_consolidada:posicao_alelos |
-| PAI | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |
-| PAI | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| PAI | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| PAI | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos |
-| PAI | SOD1 | 21 | 31659783 | C | T | rs121912442 | snv | 1 |  | risco | Pathogenic | 2 | p.Ala5Val | dominante | clinvar_base_consolidada:posicao_alelos |
+| amostra | gene | cromossomo | posicao | ref | alt | id | tipo | dosagem | repeticoes | classe | clnsig | estrelas | nome_curto | heranca | fonte_anotacao | regra_qualificada | nota_regra |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MAE | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |  |  |
+| MAE | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| MAE | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| MAE | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos | não |  |
+| MAE | SOD1 | 21 | 31659783 | C | T | rs121912442 | snv | 0 |  | risco | Pathogenic | 2 | p.Ala5Val | dominante | clinvar_base_consolidada:posicao_alelos | não |  |
+| PAI | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |  |  |
+| PAI | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| PAI | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| PAI | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos | não |  |
+| PAI | SOD1 | 21 | 31659783 | C | T | rs121912442 | snv | 1 |  | risco | Pathogenic | 2 | p.Ala5Val | dominante | clinvar_base_consolidada:posicao_alelos | não |  |
 
 *Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
@@ -54,6 +67,45 @@ Registros lidos/aprovados: mãe 7/5, pai 7/5. Reprovações: mãe {'fora_das_reg
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | SOD1 | p.Ala5Val | rs121912442 | snv | dominante | 0 | 1 |  |  | Pathogenic | 2 | vcf | 0.5 | não |  |
 | C9orf72 | expansão GGGGCC |  | repeticao | dominante | 1 | 0 | 45 |  | Pathogenic | 1 | laudo | 0.5 | não |  |
+
+*Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
+
+
+**Tabela 11 — Alelos GGGGCC do C9orf72 informados no laudo, por genitor: número de repetições e classe pelo limiar de expansão**
+
+| genitor | alelo | repeticoes | classe | conta_como_risco | origem |
+|---|---|---|---|---|---|
+| mãe | 1 | 45 | expandida (patogênica) | sim | laudo laboratorial |
+| mãe | 2 |  | não dimensionada | não | laudo laboratorial |
+| pai | 1 |  | não dimensionada | não | sem laudo informado |
+| pai | 2 |  | não dimensionada | não | sem laudo informado |
+
+*Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
+
+Limiar patogênico: 30 repetições; faixa intermediária a partir de 24. Alelo não dimensionado é o segundo alelo quando o laudo informa apenas o maior: sabe-se que não é expandido, e nenhuma contagem lhe é atribuída.
+
+
+**Tabela 12 — Transmissão do C9orf72 alelo a alelo: genótipos possíveis do descendente em número de repetições, com suas probabilidades**
+
+| alelo_materno | alelo_paterno | repeticoes_materno | repeticoes_paterno | alelos_expandidos | alelos_intermediarios | portador | maior_alelo | probabilidade |
+|---|---|---|---|---|---|---|---|---|
+| 45 repetições (expandida (patogênica)) | não dimensionado (normal) | 45 |  | 1 | 0 | sim | 45 | 0.5 |
+| não dimensionado (normal) | não dimensionado (normal) |  |  | 0 | 0 | não |  | 0.5 |
+
+*Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
+
+P(portador de ≥ 1 alelo expandido) alelo a alelo = 0.5000, idêntica à fórmula de dosagem usada pelo artefato (0.5000; diferença 0.00e+00). A representação por repetições é mais informativa — acompanha alelos intermediários, que a dosagem descarta —, não um resultado diferente.
+
+
+**Tabela 13 — Modelagem do C9orf72 por repetições: o que os dados disponíveis sustentam e o que não sustentam (número de repetições, limiar de expansão, idade de início, instabilidade e antecipação)**
+
+| aspecto | situacao | o_que_o_artefato_faz | limitacao |
+|---|---|---|---|
+| número de repetições | disponível pelo laudo laboratorial | classifica cada alelo pelo limiar e transmite alelo a alelo, conservando a contagem | um VCF de variantes curtas não dimensiona a expansão (TCC 4.2.1); sem laudo não há contagem e o lócus só entra se o caminho secundário de VCF de repetições trouxer a informação |
+| limiar de expansão | patogênico a partir de 30 repetições; faixa intermediária de 24 a 29 | classifica o alelo e só conta como risco o que está na faixa patogênica | expansões intermediárias (24–30) estão associadas à ELA (IACOANGELI et al., 2019), mas não há penetrância publicada para essa faixa: o alelo intermediário é informado, nunca convertido em risco |
+| idade de início em função do tamanho da repetição | não modelada | G(t) do C9orf72 continua função do gene, não do número de repetições | a literatura é contraditória e, no conjunto, não sustenta a relação; a medida no sangue não serve como preditor do início (FOURNIER et al., 2019), e a instabilidade somática faz o tamanho no sangue divergir do tecido neural |
+| instabilidade intergeracional | não modelada quantitativamente | supõe o número de repetições estável na transmissão e declara a hipótese | há relatos qualitativos de expansão na transmissão, mas não uma distribuição publicada do incremento por transmissão em C9orf72; para relaxar a hipótese seria preciso uma coorte com dimensionamento do repeat em pares pai-filho |
+| antecipação | parâmetro disponível e DESLIGADO (5.4 ano(s) por geração no YAML) | quando ativo, desloca G(t) do C9orf72 para idades menores; desligado, nada muda | a evidência clínica é de uma coorte (VAN MOSSEVELDE et al., 2017) e os próprios autores registram que viés de recordação e fatores de geração podem superestimar a antecipação; os pares pai-filho com portador confirmado eram poucos demais para conclusão firme. Por isso o parâmetro vem desligado por padrão e marcado para confirmação |
 
 *Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
@@ -143,22 +195,22 @@ Registros lidos/aprovados: mãe 7/5, pai 7/5. Reprovações: mãe {'fora_das_reg
 
 ## Figuras
 
-![Figura 1 — Rede Bayesiana (DAG) do núcleo estocástico](figuras\figura_01_dag.png)
+![Figura 1 — Rede Bayesiana (DAG) do núcleo estocástico](figuras/figura_01_dag.png)
 
 *Figura 1 — Rede Bayesiana (DAG) do núcleo estocástico. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 4 — Risco acumulado de manifestação F(t) e sobrevivência S(t) do descendente, com banda de credibilidade de 95% e Kaplan-Meier da coorte simulada](figuras\figura_04_risco_temporal.png)
+![Figura 4 — Risco acumulado de manifestação F(t) e sobrevivência S(t) do descendente, com banda de credibilidade de 95% e Kaplan-Meier da coorte simulada](figuras/figura_04_risco_temporal.png)
 
 *Figura 4 — Risco acumulado de manifestação F(t) e sobrevivência S(t) do descendente, com banda de credibilidade de 95% e Kaplan-Meier da coorte simulada. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 6 — Aderência teórica: probabilidades exatas vs Monte Carlo (PyMC e NumPy), com erro padrão](figuras\figura_06_aderencia.png)
+![Figura 6 — Aderência teórica: probabilidades exatas vs Monte Carlo (PyMC e NumPy), com erro padrão](figuras/figura_06_aderencia.png)
 
 *Figura 6 — Aderência teórica: probabilidades exatas vs Monte Carlo (PyMC e NumPy), com erro padrão. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 8 — Função de risco instantâneo h(t) por lócus; faixa sombreada = pico de incidência 60–75 anos (Feldman et al., 2022)](figuras\figura_08_hazard.png)
+![Figura 8 — Função de risco instantâneo h(t) por lócus; faixa sombreada = pico de incidência 60–75 anos (Feldman et al., 2022)](figuras/figura_08_hazard.png)
 
 *Figura 8 — Função de risco instantâneo h(t) por lócus; faixa sombreada = pico de incidência 60–75 anos (Feldman et al., 2022). Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 5 — Distribuição simulada da idade de início entre os descendentes que manifestam, por lócus](figuras\figura_05_idade_inicio.png)
+![Figura 5 — Distribuição simulada da idade de início entre os descendentes que manifestam, por lócus](figuras/figura_05_idade_inicio.png)
 
 *Figura 5 — Distribuição simulada da idade de início entre os descendentes que manifestam, por lócus. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*

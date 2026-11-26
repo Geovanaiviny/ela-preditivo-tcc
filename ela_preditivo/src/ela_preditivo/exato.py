@@ -14,13 +14,35 @@ from scipy import stats
 HERANCAS = ("dominante", "recessiva")
 
 
+def cpt_segregacao_tau(tau_materno: float, tau_paterno: float) -> np.ndarray:
+    """P(D = 0, 1, 2 | τ_m, τ_f): convolução de duas Bernoulli com probabilidades de transmissão quaisquer.
+
+    τ é a probabilidade de o descendente receber o alelo de risco por aquela linhagem. Quando o genótipo do
+    próprio genitor é conhecido, τ = dosagem/2 e esta função reproduz exatamente `cpt_segregacao`. Quando o
+    genitor é desconhecido e a informação vem de um parente da linhagem (avô, avó, tio ou tia), τ é a
+    marginalização sobre o genótipo não observado do genitor — ver `linhagem.py` e docs/02, §1.1.
+    """
+    for t in (tau_materno, tau_paterno):
+        if not (0.0 <= float(t) <= 1.0):
+            raise ValueError(f"probabilidade de transmissão inválida: {t}")
+    pm, pf = float(tau_materno), float(tau_paterno)
+    return np.array([(1 - pm) * (1 - pf), pm * (1 - pf) + (1 - pm) * pf, pm * pf])
+
+
+def prob_portador_tau(tau_materno: float, tau_paterno: float, heranca: str = "dominante") -> float:
+    """P(C = 1) a partir das probabilidades de transmissão de cada linhagem."""
+    if heranca not in HERANCAS:
+        raise ValueError(f"herança desconhecida: {heranca}")
+    cpt = cpt_segregacao_tau(tau_materno, tau_paterno)
+    return float(cpt[2]) if heranca == "recessiva" else float(cpt[1] + cpt[2])
+
+
 def cpt_segregacao(dose_materna: int, dose_paterna: int) -> np.ndarray:
     """P(D = 0, 1, 2 | dosagens dos pais): convolução de duas Bernoulli(d/2)."""
     for d in (dose_materna, dose_paterna):
         if d not in (0, 1, 2):
             raise ValueError(f"dosagem inválida: {d}")
-    pm, pf = dose_materna / 2.0, dose_paterna / 2.0
-    return np.array([(1 - pm) * (1 - pf), pm * (1 - pf) + (1 - pm) * pf, pm * pf])
+    return cpt_segregacao_tau(dose_materna / 2.0, dose_paterna / 2.0)
 
 
 def prob_portador(dose_materna: int, dose_paterna: int, heranca: str = "dominante") -> float:

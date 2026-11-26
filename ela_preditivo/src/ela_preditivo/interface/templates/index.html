@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ela_preditivo — análise de risco genético preditivo da ELA</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231890ff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="{{ url_for('static', filename='estilo.css') }}">
+</head>
+<body>
+<a class="pular" href="#principal">Pular para o conteúdo</a>
+
+<header class="cabecalho">
+  <div class="faixa">
+    <h1>Apoio ao aconselhamento genético preditivo da ELA</h1>
+    <span class="versao">artefato v{{ versao }}</span>
+  </div>
+  <p class="aviso" role="note">{{ aviso }}</p>
+</header>
+
+<main id="principal" class="pagina">
+
+  <div class="abas" role="tablist" aria-label="Etapas">
+    <button type="button" class="aba ativa" id="aba-envio" role="tab"
+            aria-selected="true" aria-controls="painel-envio">Envio dos dados</button>
+    <button type="button" class="aba" id="aba-resultado" role="tab"
+            aria-selected="false" aria-controls="painel-resultado" disabled>Resultado</button>
+  </div>
+
+  <!-- ─────────────────────────── ENVIO ─────────────────────────── -->
+  <section id="painel-envio" class="painel" role="tabpanel" aria-labelledby="aba-envio">
+
+    <form id="formulario" novalidate>
+
+      <div class="campo">
+        <label class="rotulo" for="csv_paciente">Envie o arquivo CSV com os dados do paciente</label>
+        <p class="ajuda">
+          Uma linha, com as colunas <code>sexo</code> e <code>idade_atual</code> (obrigatórias) e,
+          opcionalmente, <code>nome</code>, <code>descricao</code> e a contagem de repetições GGGGCC do laudo
+          laboratorial de cada parente, numa coluna por parentesco: <code>c9orf72_mae</code>,
+          <code>c9orf72_pai</code>, <code>c9orf72_avo_materna</code> e assim por diante.
+          <a href="/api/modelo-csv" download>Baixar modelo</a>
+        </p>
+        <div class="area" data-campo="csv_paciente" tabindex="0" role="button"
+             aria-label="Enviar CSV do paciente: clique ou arraste o arquivo">
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 20h14v-2H5v2zM12 3L6.5 10.5h3.5V16h4v-5.5h3.5L12 3z"/>
+          </svg>
+          <span class="area-texto">Clique ou arraste o arquivo até a área de envio</span>
+        </div>
+        <input type="file" id="csv_paciente" name="csv_paciente" accept=".csv" hidden>
+        <div class="anexo" data-anexo="csv_paciente" hidden></div>
+      </div>
+
+      <div class="campo">
+        <label class="rotulo" for="vcfs">Envie os arquivos VCF dos familiares</label>
+        <p class="ajuda">
+          Um ou mais arquivos, montagem GRCh38, com coluna de amostra (FORMAT/genótipo). Para cada arquivo,
+          informe ao lado <strong>de quem ele é</strong> — isso não pode ser deduzido do arquivo e muda o
+          cálculo. O ideal é o VCF da mãe e o do pai; quando um genitor não tem material disponível, o
+          <strong>avô, a avó ou um tio/tia daquela linhagem</strong> permite estimar a transmissão por essa via,
+          com metade da informação de um genitor. Se algum parente tiver <strong>laudo de repetições do
+          C9orf72</strong>, informe o número no campo ao lado do arquivo: essa expansão não é detectada por VCF
+          de variantes curtas e, sem o laudo, o gene não entra na análise.
+        </p>
+        <div class="area" data-campo="vcfs" tabindex="0" role="button"
+             aria-label="Enviar arquivos VCF: clique ou arraste os arquivos">
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 20h14v-2H5v2zM12 3L6.5 10.5h3.5V16h4v-5.5h3.5L12 3z"/>
+          </svg>
+          <span class="area-texto">Clique ou arraste os arquivos até a área de envio</span>
+        </div>
+        <input type="file" id="vcfs" name="vcfs" accept=".vcf" multiple hidden>
+        <ul class="lista-anexos" id="lista-vcfs" hidden></ul>
+      </div>
+
+      <div id="mensagens" class="mensagens" role="alert" aria-live="assertive" hidden></div>
+
+      <div class="acoes">
+        <button type="submit" id="executar" class="botao primario">Executar análise</button>
+        <button type="button" id="limpar" class="botao">Limpar</button>
+        <span id="progresso" class="progresso" aria-live="polite" hidden>
+          <span class="girando" aria-hidden="true"></span><span id="progresso-texto"></span>
+        </span>
+      </div>
+    </form>
+  </section>
+
+  <!-- ────────────────────────── RESULTADO ────────────────────────── -->
+  <section id="painel-resultado" class="painel" role="tabpanel" aria-labelledby="aba-resultado" hidden>
+    <div id="resultado"></div>
+  </section>
+
+</main>
+
+<footer class="rodape">
+  <p>Dados sintéticos e parâmetros populacionais da literatura. Nenhum dado genômico é armazenado pelo servidor
+     após o encerramento da sessão.</p>
+</footer>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

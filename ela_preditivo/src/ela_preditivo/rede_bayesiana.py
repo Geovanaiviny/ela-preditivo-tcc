@@ -28,11 +28,14 @@ from .monte_carlo import Locus, ResultadoSimulacao
 def construir_modelo(loci: list[Locus]) -> pm.Model:
     rotulos = [l.rotulo for l in loci]
     with pm.Model(coords={"locus": rotulos}) as modelo:
-        dose_m = pm.Data("dose_materna", np.array([l.dosagem_mae for l in loci], dtype=float), dims="locus")
-        dose_p = pm.Data("dose_paterna", np.array([l.dosagem_pai for l in loci], dtype=float), dims="locus")
+        # τ: probabilidade de transmissão de cada linhagem. Com o genótipo do genitor conhecido, τ = dosagem/2
+        # (comportamento de sempre); com a linhagem reconstruída de avô, avó, tio ou tia, τ já vem marginalizado
+        # sobre o genótipo não observado do genitor (ver `linhagem.py`).
+        tau_m = pm.Data("tau_materno", np.array([l.tau_mae for l in loci], dtype=float), dims="locus")
+        tau_p = pm.Data("tau_paterno", np.array([l.tau_pai for l in loci], dtype=float), dims="locus")
         recessivo = pm.Data("recessivo", np.array([l.recessivo for l in loci], dtype=float), dims="locus")
-        alelo_m = pm.Bernoulli("alelo_materno", p=dose_m / 2.0, dims="locus")
-        alelo_p = pm.Bernoulli("alelo_paterno", p=dose_p / 2.0, dims="locus")
+        alelo_m = pm.Bernoulli("alelo_materno", p=tau_m, dims="locus")
+        alelo_p = pm.Bernoulli("alelo_paterno", p=tau_p, dims="locus")
         dose = pm.Deterministic("dose_descendente", alelo_m + alelo_p, dims="locus")
         portador = pm.Deterministic(
             "portador", pt.switch(pt.eq(recessivo, 1.0), pt.eq(dose, 2), pt.ge(dose, 1)), dims="locus"

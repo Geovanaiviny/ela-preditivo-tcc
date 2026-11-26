@@ -2,7 +2,7 @@
   "pacote": "ela_preditivo",
   "versao": "0.1.0",
   "aviso_legal": "AVISO: instrumento experimental de apoio à decisão no aconselhamento genético preditivo da ELA, construído com dados sintéticos e parâmetros populacionais da literatura. Não constitui diagnóstico, não substitui o julgamento clínico e não deve ser usado isoladamente em decisões sobre pacientes.",
-  "data": "2026-11-13T17:00:23",
+  "data": "2026-11-25T21:50:47",
   "seed": 1000,
   "ns": [
     1000,
@@ -18,9 +18,7 @@
     4,
     5
   ],
-  "cenarios_pulados": [
-    4
-  ],
+  "cenarios_pulados": [],
   "base_anotacao": {
     "base_real": "clinvar_base_consolidada",
     "curada": "data/variantes_curadas.csv",

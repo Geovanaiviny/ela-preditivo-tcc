@@ -2,14 +2,14 @@
   "pacote": "ela_preditivo",
   "versao": "0.1.0",
   "aviso_legal": "AVISO: instrumento experimental de apoio à decisão no aconselhamento genético preditivo da ELA, construído com dados sintéticos e parâmetros populacionais da literatura. Não constitui diagnóstico, não substitui o julgamento clínico e não deve ser usado isoladamente em decisões sobre pacientes.",
-  "data": "2026-11-13T16:47:06",
+  "data": "2026-11-25T21:45:22",
   "horizonte": 90.0,
   "tabela_variantes": "data/variantes_curadas.csv",
   "loci": [
     "TARDBP p.Met337Val",
     "FUS p.Arg521Cys"
   ],
-  "tempo_total_s": 6.46,
+  "tempo_total_s": 4.63,
   "seed": 42,
   "n": 10000,
   "motor": "pymc",
@@ -83,5 +83,7 @@
     }
   },
   "loci_descartados": [],
+  "familiares": null,
+  "linhagens": null,
   "saida_limpa": []
 }

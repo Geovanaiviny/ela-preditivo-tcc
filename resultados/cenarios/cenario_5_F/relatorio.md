@@ -10,7 +10,7 @@ VCF materno: `cenario_5_mae.vcf` (amostra MAE); VCF paterno: `cenario_5_pai.vcf`
 
 - Mãe: montagem GRCh38 (coerente); 6/8 registros aprovados (75%); 3 aprovados encontrados na base de anotação (50%; estado de revisão 2★: 3); classes {'nao_anotada': 3, 'risco': 2, 'benigna': 1}; significado incerto: 0 (0% das anotadas); classificação conflitante: 0 (0%); risco com frequência > 1%: 0.
 - Pai: montagem GRCh38 (coerente); 6/8 registros aprovados (75%); 3 aprovados encontrados na base de anotação (50%; estado de revisão 2★: 3); classes {'nao_anotada': 3, 'risco': 2, 'benigna': 1}; significado incerto: 0 (0% das anotadas); classificação conflitante: 0 (0%); risco com frequência > 1%: 0.
-- Base de anotação: clinvar_base_consolidada; regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2).
+- Base de anotação: clinvar_base_consolidada; regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2). Classificação conflitante só sustenta risco pela regra qualificada: mais da metade das classificações contadas na abertura do conflito é patogênica ou provavelmente patogênica e o fenótipo de ELA declara o modo de herança.
 
 ## Resultado
 
@@ -20,7 +20,16 @@ VCF materno: `cenario_5_mae.vcf` (amostra MAE); VCF paterno: `cenario_5_pai.vcf`
 
 ## Verificações
 
-Aderência: maior desvio entre Monte Carlo e valor exato = 1.39 erros padrão (limite usual: 4). Coerência: risco vitalício por Kaplan-Meier = TARDBP p.Met337Val: 18.7%, FUS p.Arg521Cys: 9.1%, qualquer lócus: 26.0%. Recuperação Lifelines: erro relativo máximo em π = 1.3%. Tempo: 6.3 s no total (pymc: 3.06 s; motor cruzado: 0.00 s).
+Aderência: maior desvio entre Monte Carlo e valor exato = 1.39 erros padrão (limite usual: 4). Coerência: risco vitalício por Kaplan-Meier = TARDBP p.Met337Val: 18.7%, FUS p.Arg521Cys: 9.1%, qualquer lócus: 26.0%. Recuperação Lifelines: erro relativo máximo em π = 1.3%. Tempo: 4.6 s no total (pymc: 2.11 s; motor cruzado: 0.00 s).
+
+## Delimitação da personalização
+
+- A personalização vem exclusivamente dos dados individuais informados: as variantes de risco identificadas nos VCFs dos dois genitores, o laudo de repetições do C9orf72 e os dados cadastrais do descendente (sexo e idade atual). Nada além disso entra no cálculo.
+- Genótipo dos pais não é histórico familiar. O artefato usa o genótipo dos dois genitores, que é informação genética da família, mas NÃO usa histórico familiar de doença — quem adoeceu, com que idade, em quantas gerações. Esses dados não são coletados nem participam de nenhum cálculo.
+- Ancestralidade NÃO é avaliada. O artefato não infere nem utiliza ancestralidade genética. As penetrâncias e as curvas de idade de início vêm de coortes europeias e norte-americanas e são aplicadas igualmente a qualquer pessoa, sem ajuste populacional; não há coortes brasileiras entre as fontes.
+- Os lóci são combinados sob hipótese de independência entre genes, 1 − ∏(1 − P_g). Oligogenia, epistasia, fatores modificadores, mosaicismo, variantes de novo e faseamento não são modelados.
+- A coorte da camada de sobrevivência é sintética, gerada pelo próprio Monte Carlo a partir dos parâmetros da literatura; não são dados clínicos observados.
+- Em resumo: o resultado é personalizado no sentido de ser específico do casal e do descendente informados — não no sentido de incorporar o perfil familiar e ancestral completo do indivíduo.
 
 ## Limitações desta execução
 
@@ -30,20 +39,20 @@ Parâmetros provisórios (confirmar: true) em: C9orf72, TARDBP. Independência e
 
 **Tabela 1 — Variantes aprovadas no filtro de qualidade e sua anotação, por genitor**
 
-| amostra | gene | cromossomo | posicao | ref | alt | id | tipo | dosagem | repeticoes | classe | clnsig | estrelas | nome_curto | heranca | fonte_anotacao |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| MAE | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |
-| MAE | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| MAE | TARDBP | 1 | 11022418 | A | G | rs80356730 | snv | 0 |  | risco | Pathogenic/Likely pathogenic | 2 | p.Met337Val | dominante | clinvar_base_consolidada:posicao_alelos |
-| MAE | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| MAE | FUS | 16 | 31191418 | C | T | rs121909668 | snv | 1 |  | risco | Pathogenic | 2 | p.Arg521Cys | dominante | clinvar_base_consolidada:posicao_alelos |
-| MAE | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos |
-| PAI | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |
-| PAI | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| PAI | TARDBP | 1 | 11022418 | A | G | rs80356730 | snv | 1 |  | risco | Pathogenic/Likely pathogenic | 2 | p.Met337Val | dominante | clinvar_base_consolidada:posicao_alelos |
-| PAI | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |
-| PAI | FUS | 16 | 31191418 | C | T | rs121909668 | snv | 0 |  | risco | Pathogenic | 2 | p.Arg521Cys | dominante | clinvar_base_consolidada:posicao_alelos |
-| PAI | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos |
+| amostra | gene | cromossomo | posicao | ref | alt | id | tipo | dosagem | repeticoes | classe | clnsig | estrelas | nome_curto | heranca | fonte_anotacao | regra_qualificada | nota_regra |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MAE | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |  |  |
+| MAE | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| MAE | TARDBP | 1 | 11022418 | A | G | rs80356730 | snv | 0 |  | risco | Pathogenic/Likely pathogenic | 2 | p.Met337Val | dominante | clinvar_base_consolidada:posicao_alelos | não |  |
+| MAE | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| MAE | FUS | 16 | 31191418 | C | T | rs121909668 | snv | 1 |  | risco | Pathogenic | 2 | p.Arg521Cys | dominante | clinvar_base_consolidada:posicao_alelos | não |  |
+| MAE | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos | não |  |
+| PAI | TARDBP | 1 | 11020000 | G | A |  | snv | 0 |  | nao_anotada |  |  |  |  |  |  |  |
+| PAI | TARDBP | 1 | 11020000 | G | T |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| PAI | TARDBP | 1 | 11022418 | A | G | rs80356730 | snv | 1 |  | risco | Pathogenic/Likely pathogenic | 2 | p.Met337Val | dominante | clinvar_base_consolidada:posicao_alelos | não |  |
+| PAI | FUS | 16 | 31185000 | A | G |  | snv | 1 |  | nao_anotada |  |  |  |  |  |  |  |
+| PAI | FUS | 16 | 31191418 | C | T | rs121909668 | snv | 0 |  | risco | Pathogenic | 2 | p.Arg521Cys | dominante | clinvar_base_consolidada:posicao_alelos | não |  |
+| PAI | SOD1 | 21 | 31659509 | G | T | rs17883296 | snv | 1 |  | benigna | Likely benign | 2 | rs17883296 |  | clinvar_base_consolidada:posicao_alelos | não |  |
 
 *Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
@@ -145,22 +154,22 @@ Registros lidos/aprovados: mãe 8/6, pai 8/6. Reprovações: mãe {'fora_das_reg
 
 ## Figuras
 
-![Figura 1 — Rede Bayesiana (DAG) do núcleo estocástico](figuras\figura_01_dag.png)
+![Figura 1 — Rede Bayesiana (DAG) do núcleo estocástico](figuras/figura_01_dag.png)
 
 *Figura 1 — Rede Bayesiana (DAG) do núcleo estocástico. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 4 — Risco acumulado de manifestação F(t) e sobrevivência S(t) do descendente, com banda de credibilidade de 95% e Kaplan-Meier da coorte simulada](figuras\figura_04_risco_temporal.png)
+![Figura 4 — Risco acumulado de manifestação F(t) e sobrevivência S(t) do descendente, com banda de credibilidade de 95% e Kaplan-Meier da coorte simulada](figuras/figura_04_risco_temporal.png)
 
 *Figura 4 — Risco acumulado de manifestação F(t) e sobrevivência S(t) do descendente, com banda de credibilidade de 95% e Kaplan-Meier da coorte simulada. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 6 — Aderência teórica: probabilidades exatas vs Monte Carlo (PyMC e NumPy), com erro padrão](figuras\figura_06_aderencia.png)
+![Figura 6 — Aderência teórica: probabilidades exatas vs Monte Carlo (PyMC e NumPy), com erro padrão](figuras/figura_06_aderencia.png)
 
 *Figura 6 — Aderência teórica: probabilidades exatas vs Monte Carlo (PyMC e NumPy), com erro padrão. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 8 — Função de risco instantâneo h(t) por lócus; faixa sombreada = pico de incidência 60–75 anos (Feldman et al., 2022)](figuras\figura_08_hazard.png)
+![Figura 8 — Função de risco instantâneo h(t) por lócus; faixa sombreada = pico de incidência 60–75 anos (Feldman et al., 2022)](figuras/figura_08_hazard.png)
 
 *Figura 8 — Função de risco instantâneo h(t) por lócus; faixa sombreada = pico de incidência 60–75 anos (Feldman et al., 2022). Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 5 — Distribuição simulada da idade de início entre os descendentes que manifestam, por lócus](figuras\figura_05_idade_inicio.png)
+![Figura 5 — Distribuição simulada da idade de início entre os descendentes que manifestam, por lócus](figuras/figura_05_idade_inicio.png)
 
 *Figura 5 — Distribuição simulada da idade de início entre os descendentes que manifestam, por lócus. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*

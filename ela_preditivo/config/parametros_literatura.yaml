@@ -26,7 +26,23 @@ filtro_qualidade:
 limiar_repeticoes_c9orf72:
   patogenico: 30
   intermediario: 24
-  citacao: "ClinVar registra a expansão como GGGGCC[>24] (TCC 4.2.5); limiar clínico usual >= 30 repetições"
+  citacao: "ClinVar registra a expansão como GGGGCC[>24] (TCC 4.2.5); limiar clínico usual >= 30 repetições. Corroboram: na maior parte das pessoas o alelo tem 2 repetições e nos portadores patogênicos são centenas a milhares (DEJESUS-HERNANDEZ et al., 2011, Neuron 72:245-256); expansões intermediárias de 24 a 30 repetições estão associadas à ELA, mas sem penetrância publicada para a faixa (IACOANGELI et al., 2019, Acta Neuropathol Commun 7:115)"
+  confirmar: true
+
+# Regra qualificada para classificação conflitante (TCC 4.2.2, ajuste em redação).
+# Por padrão toda variante "Conflicting classifications of pathogenicity" fica na classe `conflitante` e não
+# sustenta risco. Ela passa à classe `risco` somente quando as duas condições valem:
+#   (a) mais da metade das classificações contadas na abertura do conflito (ClassificacaoConflitante / CLNSIGCONF)
+#       são Pathogenic ou Likely pathogenic — `maioria_minima` com `estrita: true` significa proporção > 0,5;
+#   (b) o PhenotypeList (CLNDN) registra um fenótipo de ELA com modo de herança declarado ("autosomal dominant"
+#       ou "autosomal recessive"). Os dois modos declarados sem herança na tabela curada: a variante não é aceita
+#       e o caso é reportado. A herança continua vindo da tabela curada; na falta dela, do modo declarado.
+# Bloco ausente ou vazio = regra desligada (`tabela_anotacao(..., regra={})`).
+regra_conflitante:
+  maioria_minima: 0.5
+  estrita: true
+  exigir_heranca_declarada: true
+  citacao: "TCC 4.2.2 (ajuste em redação). Caso que motivou a regra: SOD1 p.Asp91Ala (rs80265967), 14 de 20 classificações patogênicas ou provavelmente patogênicas e fenótipo de ELA com herança recessiva declarada; YAMASHITA; ANDO, 2015 (transmissão dominante e recessiva); BERDYŃSKI et al., 2022 (mutações codificantes do SOD1 como causadoras de doença)"
   confirmar: true
 
 sensibilidade:
@@ -53,6 +69,13 @@ genes:
       citacao: "BERDYŃSKI et al., 2022, Tabela 1: idade de início dos 64 portadores de mutação no SOD1 (média 50,2 ± 10,6 anos; faixa 21–75). Weibull resolvida pelos momentos; a mediana implicada (50,9) reproduz a mediana publicada (51,0), que não entrou no ajuste. Corroboram McFARLANE et al., 2025 (mediana 54,19; n = 149) e OPIE-MARTIN et al., 2022 (média 48,9 ± 12,8; n = 1.383). Curva por gene, não por variante: a p.Ala5Val tem início mais precoce (RICHARD et al., 2026)"
       confirmar: false
     delta_sexo: {M: 0.0, F: 0.0, citacao: "sem evidência específica citada no TCC", confirmar: true}
+    # Variantes do gene que a estimativa de penetrância não cobre: o relatório declara a aproximação como
+    # limitação quando a variante entra no cálculo. Nenhum número novo é introduzido.
+    penetrancia_excecoes:
+      - variante: "p.Asp91Ala"
+        rs: "rs80265967"
+        nota: "DOUGLAS; BARALLE (2024) excluíram a p.Asp91Ala (D90A) da estimativa de penetrância do SOD1; a penetrância do gene é usada como aproximação para homozigotos D91A, sem valor próprio na literatura consultada"
+        confirmar: true
 
   C9orf72:
     cromossomo: "9"
@@ -68,6 +91,14 @@ genes:
       citacao: "MURPHY et al., 2017: 35, 58 e 80 anos vêm do resumo (0%, 50%, quase completa); 45 e 70 anos são leituras aproximadas da curva, a digitalizar da figura. A mediana ajustada (58,3) é compatível com McFARLANE et al., 2025 (59,58), GRASSANO et al., 2022, Figura 1 (62,9) e YAMASHITA; ANDO, 2015, Tabela 1 (média 57)"
       confirmar: true
     delta_sexo: {M: -1.0, F: 1.0, citacao: "GOUTMAN et al., 2022 (homens manifestam ~2 anos mais cedo)", confirmar: false}
+    # Antecipação: idade de início menor a cada geração sucessiva em famílias que segregam a expansão.
+    # DESLIGADA por padrão (ativo: false) — com isso o artefato produz exatamente os mesmos números de hoje.
+    # Ativar é decisão da autora, e muda a idade mediana de início do C9orf72 (não muda o risco vitalício).
+    antecipacao:
+      ativo: false
+      anos_por_geracao: 5.4
+      citacao: "VAN MOSSEVELDE et al., 2017, JAMA Neurol 74(4):445-452: em 36 famílias belgas, idade média de início por geração (da mais antiga para a mais recente) 62,5 (dp 8,3; n=21), 57,1 (8,2; n=58), 54,6 (10,2; n=28) e 49,3 (7,5; n=4) anos; efeito geracional significativo em modelo de Cox de efeitos mistos (1,98; EP 0,20; p<0,001), sem efeito sobre duração da doença nem idade ao óbito. O valor 5,4 é a diferença entre as duas gerações adjacentes de maior n (62,5 - 57,1). RESSALVA DOS PRÓPRIOS AUTORES: viés de recordação (44,1% das idades vieram de familiares) e fatores geracionais podem superestimar a antecipação; 27,9% dos pacientes não tiveram portador confirmado; os pares pai-filho com portador confirmado (6 e 11) eram poucos para conclusão firme"
+      confirmar: true
 
   TARDBP:
     cromossomo: "1"

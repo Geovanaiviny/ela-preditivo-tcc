@@ -1,0 +1,5 @@
+genitor,alelo,repeticoes,classe,conta_como_risco,origem
+mãe,1,45.0,expandida (patogênica),True,laudo laboratorial
+mãe,2,,não dimensionada,False,laudo laboratorial
+pai,1,,não dimensionada,False,sem laudo informado
+pai,2,,não dimensionada,False,sem laudo informado

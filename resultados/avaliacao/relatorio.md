@@ -4,11 +4,11 @@
 
 ## Configuração
 
-Cenários [1, 2, 3, 5]; N ∈ [1000, 10000, 100000]; 30 repetições por N; seed inicial 1000; sexo do descendente F; coerência e sensibilidade com N = 10.000. Base de anotação: clinvar_base_consolidada. Cenários sem lócus de risco nesta base (pulados): [4].
+Cenários [1, 2, 3, 4, 5]; N ∈ [1000, 10000, 100000]; 30 repetições por N; seed inicial 1000; sexo do descendente F; coerência e sensibilidade com N = 10.000. Base de anotação: clinvar_base_consolidada.
 
 ## Leitura
 
-Razão DP/EP média = 1.03. Idade do pico de h(t) do risco combinado por cenário: cenário 1: 53.5 anos; cenário 2: 62.0 anos; cenário 3: 56.5 anos; cenário 5: 60.5 anos; 2 de 4 dentro da faixa de incidência populacional 60–75 anos (FELDMAN et al., 2022), que é referência e não critério de aprovação: variantes de início precoce (SOD1 p.Ala5Val, FUS) têm pico antes dela. Tempo médio PyMC para N = 100.000: 56.03 s; NumPy: 0.022 s.
+Razão DP/EP média = 1.03. Idade do pico de h(t) do risco combinado por cenário: cenário 1: 53.5 anos; cenário 2: 62.0 anos; cenário 3: 56.5 anos; cenário 4: 53.0 anos; cenário 5: 60.5 anos; 2 de 5 dentro da faixa de incidência populacional 60–75 anos (FELDMAN et al., 2022), que é referência e não critério de aprovação: variantes de início precoce (SOD1 p.Ala5Val, FUS) têm pico antes dela. Tempo médio PyMC para N = 100.000: 18.18 s; NumPy: 0.008 s.
 
 ## Tabelas
 
@@ -18,16 +18,19 @@ Razão DP/EP média = 1.03. Idade do pico de h(t) do risco combinado por cenári
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | cenário 1 | numpy | 1000 | 30 | 0.2694 | 0.2688 | 0.0132 | 0.014 | 0.9394 | 50.7188 | 0.7763 | 0.0002 |
 | cenário 1 | numpy | 10000 | 30 | 0.2694 | 0.2688 | 0.0043 | 0.0044 | 0.9759 | 50.8855 | 0.2773 | 0.0007 |
-| cenário 1 | numpy | 100000 | 30 | 0.2694 | 0.2694 | 0.0016 | 0.0014 | 1.1382 | 50.8751 | 0.0768 | 0.0069 |
-| cenário 2 | numpy | 1000 | 30 | 0.1664 | 0.1663 | 0.0115 | 0.0118 | 0.9738 | 59.3742 | 0.8932 | 0.0003 |
-| cenário 2 | numpy | 10000 | 30 | 0.1664 | 0.1651 | 0.0047 | 0.0037 | 1.2662 | 59.3289 | 0.3366 | 0.0021 |
-| cenário 2 | numpy | 100000 | 30 | 0.1664 | 0.1663 | 0.0013 | 0.0012 | 1.0714 | 59.3147 | 0.1092 | 0.0116 |
-| cenário 3 | numpy | 1000 | 30 | 0.3909 | 0.3887 | 0.0172 | 0.0154 | 1.1134 | 53.1774 | 0.6983 | 0.0009 |
-| cenário 3 | numpy | 10000 | 30 | 0.3909 | 0.3912 | 0.0046 | 0.0049 | 0.9357 | 53.1212 | 0.2959 | 0.0038 |
-| cenário 3 | numpy | 100000 | 30 | 0.3909 | 0.3909 | 0.0015 | 0.0015 | 0.9757 | 53.063 | 0.0652 | 0.0383 |
-| cenário 5 | numpy | 1000 | 30 | 0.2691 | 0.2676 | 0.0125 | 0.014 | 0.892 | 55.2399 | 1.2058 | 0.0005 |
-| cenário 5 | numpy | 10000 | 30 | 0.2691 | 0.2684 | 0.0049 | 0.0044 | 1.1001 | 55.3616 | 0.4593 | 0.0019 |
-| cenário 5 | numpy | 100000 | 30 | 0.2691 | 0.2694 | 0.0014 | 0.0014 | 1.0328 | 55.3762 | 0.1284 | 0.0339 |
+| cenário 1 | numpy | 100000 | 30 | 0.2694 | 0.2694 | 0.0016 | 0.0014 | 1.1382 | 50.8751 | 0.0768 | 0.0056 |
+| cenário 2 | numpy | 1000 | 30 | 0.1664 | 0.1663 | 0.0115 | 0.0118 | 0.9738 | 59.3742 | 0.8932 | 0.0001 |
+| cenário 2 | numpy | 10000 | 30 | 0.1664 | 0.1651 | 0.0047 | 0.0037 | 1.2662 | 59.3289 | 0.3366 | 0.0006 |
+| cenário 2 | numpy | 100000 | 30 | 0.1664 | 0.1663 | 0.0013 | 0.0012 | 1.0714 | 59.3147 | 0.1092 | 0.005 |
+| cenário 3 | numpy | 1000 | 30 | 0.3909 | 0.3887 | 0.0172 | 0.0154 | 1.1134 | 53.1774 | 0.6983 | 0.0003 |
+| cenário 3 | numpy | 10000 | 30 | 0.3909 | 0.3912 | 0.0046 | 0.0049 | 0.9357 | 53.1212 | 0.2959 | 0.0016 |
+| cenário 3 | numpy | 100000 | 30 | 0.3909 | 0.3909 | 0.0015 | 0.0015 | 0.9757 | 53.063 | 0.0652 | 0.0144 |
+| cenário 4 | numpy | 1000 | 30 | 0.1347 | 0.1367 | 0.0101 | 0.0108 | 0.9368 | 50.9359 | 1.1433 | 0.0001 |
+| cenário 4 | numpy | 10000 | 30 | 0.1347 | 0.1338 | 0.0036 | 0.0034 | 1.052 | 50.8724 | 0.417 | 0.0006 |
+| cenário 4 | numpy | 100000 | 30 | 0.1347 | 0.1346 | 0.0012 | 0.0011 | 1.0941 | 50.8827 | 0.142 | 0.0049 |
+| cenário 5 | numpy | 1000 | 30 | 0.2691 | 0.2676 | 0.0125 | 0.014 | 0.892 | 55.2399 | 1.2058 | 0.0003 |
+| cenário 5 | numpy | 10000 | 30 | 0.2691 | 0.2684 | 0.0049 | 0.0044 | 1.1001 | 55.3616 | 0.4593 | 0.0013 |
+| cenário 5 | numpy | 100000 | 30 | 0.2691 | 0.2694 | 0.0014 | 0.0014 | 1.0328 | 55.3762 | 0.1284 | 0.013 |
 
 *Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
@@ -59,6 +62,8 @@ valor_provisorio = sim: parâmetro marcado com confirmar: true no YAML, a valida
 | cenário 3 | SOD1 p.Ala5Val | 0.2694 | 0.2696 | 50.8673 | 50.9787 | 0.5394 | 54.5138 | 5.4667 | 53.5 |  | 63.7 | não atingida |
 | cenário 3 | C9orf72 expansão GGGGCC | 0.1664 | 0.1662 | 59.3045 | 58.8705 | 0.3347 | 62.1069 | 6.8485 | 62 |  | 70.1 | não atingida |
 | cenário 3 | qualquer lócus | 0.3909 | 0.3903 |  |  |  |  |  | 56.5 | não | 66.2 | não atingida |
+| cenário 4 | SOD1 p.Asp91Ala | 0.1347 | 0.1333 | 50.8673 | 50.9004 | 0.5317 | 54.3187 | 5.6391 | 53 |  | 63.2 | não atingida |
+| cenário 4 | qualquer lócus | 0.1347 | 0.1333 |  |  |  |  |  | 53 | não | 63.2 | não atingida |
 | cenário 5 | TARDBP p.Met337Val | 0.1916 | 0.1954 | 58.3 | 57.9132 | 0.3912 | 62.0048 | 5.3835 | 61 |  | 72.8 | não atingida |
 | cenário 5 | FUS p.Arg521Cys | 0.096 | 0.0925 | 46.7083 | 43.2531 | 0.1926 | 52.3505 | 2.2684 | 44 |  | 72 | não atingida |
 | cenário 5 | qualquer lócus | 0.2691 | 0.2696 |  |  |  |  |  | 60.5 | sim | 72.5 | não atingida |
@@ -72,30 +77,36 @@ A faixa de incidência populacional 60–75 anos (FELDMAN et al., 2022) é compa
 
 | cenario | motor | n | repeticoes | tempo_medio_s | tempo_max_s | sorteios_por_segundo |
 |---|---|---|---|---|---|---|
-| cenário 1 | numpy | 1000 | 5 | 0.0002 | 0.0003 | 5.303.352 |
-| cenário 1 | pymc | 1000 | 3 | 0.3039 | 0.3261 | 3.291 |
-| cenário 1 | numpy | 10000 | 5 | 0.0011 | 0.0013 | 8.747.835 |
-| cenário 1 | pymc | 10000 | 3 | 2.2621 | 2.3438 | 4.421 |
-| cenário 1 | numpy | 100000 | 5 | 0.0068 | 0.0072 | 14.753.441 |
-| cenário 1 | pymc | 100000 | 3 | 25.5465 | 32.7184 | 3.914 |
-| cenário 2 | numpy | 1000 | 5 | 0.0007 | 0.0009 | 1.427.307 |
-| cenário 2 | pymc | 1000 | 3 | 0.6122 | 0.687 | 1.633 |
-| cenário 2 | numpy | 10000 | 5 | 0.0022 | 0.0034 | 4.522.636 |
-| cenário 2 | pymc | 10000 | 3 | 4.9528 | 5.1357 | 2.019 |
-| cenário 2 | numpy | 100000 | 5 | 0.0115 | 0.0125 | 8.684.551 |
-| cenário 2 | pymc | 100000 | 3 | 55.53 | 57.8691 | 1.801 |
-| cenário 3 | numpy | 1000 | 5 | 0.0005 | 0.0006 | 1.931.845 |
-| cenário 3 | pymc | 1000 | 3 | 0.932 | 0.9742 | 1.073 |
-| cenário 3 | numpy | 10000 | 5 | 0.0031 | 0.0043 | 3.257.775 |
-| cenário 3 | pymc | 10000 | 3 | 8.1619 | 8.6284 | 1.225 |
-| cenário 3 | numpy | 100000 | 5 | 0.0338 | 0.0411 | 2.955.418 |
-| cenário 3 | pymc | 100000 | 3 | 75.3936 | 83.2216 | 1.326 |
-| cenário 5 | numpy | 1000 | 5 | 0.0006 | 0.0008 | 1.704.565 |
-| cenário 5 | pymc | 1000 | 3 | 0.8037 | 0.8214 | 1.244 |
-| cenário 5 | numpy | 10000 | 5 | 0.0029 | 0.0037 | 3.417.845 |
-| cenário 5 | pymc | 10000 | 3 | 8.4612 | 10.5301 | 1.182 |
-| cenário 5 | numpy | 100000 | 5 | 0.035 | 0.0402 | 2.855.213 |
-| cenário 5 | pymc | 100000 | 3 | 67.662 | 71.1916 | 1.478 |
+| cenário 1 | numpy | 1000 | 5 | 0.0002 | 0.0003 | 5.654.605 |
+| cenário 1 | pymc | 1000 | 3 | 0.1972 | 0.2027 | 5.071 |
+| cenário 1 | numpy | 10000 | 5 | 0.0007 | 0.0009 | 15.053.902 |
+| cenário 1 | pymc | 10000 | 3 | 1.695 | 1.7836 | 5.900 |
+| cenário 1 | numpy | 100000 | 5 | 0.0056 | 0.006 | 17.891.675 |
+| cenário 1 | pymc | 100000 | 3 | 15.6256 | 15.9625 | 6.400 |
+| cenário 2 | numpy | 1000 | 5 | 0.0001 | 0.0002 | 7.039.378 |
+| cenário 2 | pymc | 1000 | 3 | 0.2007 | 0.2019 | 4.983 |
+| cenário 2 | numpy | 10000 | 5 | 0.0007 | 0.0009 | 14.786.574 |
+| cenário 2 | pymc | 10000 | 3 | 1.6301 | 1.6951 | 6.135 |
+| cenário 2 | numpy | 100000 | 5 | 0.0052 | 0.0056 | 19.120.029 |
+| cenário 2 | pymc | 100000 | 3 | 16.4785 | 17.1076 | 6.069 |
+| cenário 3 | numpy | 1000 | 5 | 0.0003 | 0.0004 | 3.806.600 |
+| cenário 3 | pymc | 1000 | 3 | 0.2641 | 0.2667 | 3.787 |
+| cenário 3 | numpy | 10000 | 5 | 0.0014 | 0.0017 | 7.244.471 |
+| cenário 3 | pymc | 10000 | 3 | 2.2118 | 2.2198 | 4.521 |
+| cenário 3 | numpy | 100000 | 5 | 0.012 | 0.0132 | 8.361.361 |
+| cenário 3 | pymc | 100000 | 3 | 21.7972 | 22.1952 | 4.588 |
+| cenário 4 | numpy | 1000 | 5 | 0.0002 | 0.0002 | 6.599.989 |
+| cenário 4 | pymc | 1000 | 3 | 0.1874 | 0.189 | 5.335 |
+| cenário 4 | numpy | 10000 | 5 | 0.0006 | 0.0008 | 16.432.196 |
+| cenário 4 | pymc | 10000 | 3 | 1.5677 | 1.6384 | 6.379 |
+| cenário 4 | numpy | 100000 | 5 | 0.0051 | 0.0058 | 19.621.794 |
+| cenário 4 | pymc | 100000 | 3 | 15.6599 | 15.9149 | 6.386 |
+| cenário 5 | numpy | 1000 | 5 | 0.0003 | 0.0005 | 3.704.554 |
+| cenário 5 | pymc | 1000 | 3 | 0.2518 | 0.2561 | 3.972 |
+| cenário 5 | numpy | 10000 | 5 | 0.0014 | 0.0015 | 7.407.016 |
+| cenário 5 | pymc | 10000 | 3 | 2.1695 | 2.2586 | 4.609 |
+| cenário 5 | numpy | 100000 | 5 | 0.0126 | 0.0133 | 7.913.877 |
+| cenário 5 | pymc | 100000 | 3 | 21.3178 | 21.7485 | 4.691 |
 
 *Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
@@ -123,6 +134,10 @@ A faixa de incidência populacional 60–75 anos (FELDMAN et al., 2022) é compa
 | cenário 3 | C9orf72 com penetrância de coorte familiar (Murphy 2017) | SOD1 p.Ala5Val | 0.5387 | 0.2694 | 0.2719 | 50.8673 | 51.0792 |
 | cenário 3 | C9orf72 com penetrância de coorte familiar (Murphy 2017) | C9orf72 expansão GGGGCC | 0.9 | 0.45 | 0.4528 | 59.3045 | 59.152 |
 | cenário 3 | C9orf72 com penetrância de coorte familiar (Murphy 2017) | qualquer lócus |  | 0.5981 | 0.6021 |  | 54.9001 |
+| cenário 4 | literatura (Douglas & Baralle 2024; Murphy 2017) | SOD1 p.Asp91Ala | 0.5387 | 0.1347 | 0.1371 | 50.8673 | 50.1014 |
+| cenário 4 | literatura (Douglas & Baralle 2024; Murphy 2017) | qualquer lócus |  | 0.1347 | 0.1371 |  | 50.1014 |
+| cenário 4 | exemplo do orientador (penetrance_max e Weibull fixos) | SOD1 p.Asp91Ala | 0.9 | 0.225 | 0.2215 | 46.0891 | 46.1504 |
+| cenário 4 | exemplo do orientador (penetrance_max e Weibull fixos) | qualquer lócus |  | 0.225 | 0.2215 |  | 46.1504 |
 | cenário 5 | literatura (Douglas & Baralle 2024; Murphy 2017) | TARDBP p.Met337Val | 0.3831 | 0.1916 | 0.1997 | 58.3 | 58.3094 |
 | cenário 5 | literatura (Douglas & Baralle 2024; Murphy 2017) | FUS p.Arg521Cys | 0.1919 | 0.096 | 0.0951 | 46.7083 | 46.9865 |
 | cenário 5 | literatura (Douglas & Baralle 2024; Murphy 2017) | qualquer lócus |  | 0.2691 | 0.2775 |  | 55.3146 |
@@ -135,14 +150,14 @@ A faixa de incidência populacional 60–75 anos (FELDMAN et al., 2022) é compa
 
 ## Figuras
 
-![Figura 2 — Priors Beta de penetrância vitalícia por gene, calibradas ao ponto e ao IC 95% de Douglas & Baralle (2024)](figuras\figura_02_priors.png)
+![Figura 2 — Priors Beta de penetrância vitalícia por gene, calibradas ao ponto e ao IC 95% de Douglas & Baralle (2024)](figuras/figura_02_priors.png)
 
 *Figura 2 — Priors Beta de penetrância vitalícia por gene, calibradas ao ponto e ao IC 95% de Douglas & Baralle (2024). Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 3 — Distribuição acumulada da idade de início G(t) ajustada aos pontos da literatura, por gene](figuras\figura_03_curvas_inicio.png)
+![Figura 3 — Distribuição acumulada da idade de início G(t) ajustada aos pontos da literatura, por gene](figuras/figura_03_curvas_inicio.png)
 
 *Figura 3 — Distribuição acumulada da idade de início G(t) ajustada aos pontos da literatura, por gene. Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*
 
-![Figura 7 — Estabilidade numérica: desvio padrão entre execuções vs N (escala log-log) e erro padrão teórico √(p(1−p)/N)](figuras\figura_07_estabilidade.png)
+![Figura 7 — Estabilidade numérica: desvio padrão entre execuções vs N (escala log-log) e erro padrão teórico √(p(1−p)/N)](figuras/figura_07_estabilidade.png)
 
 *Figura 7 — Estabilidade numérica: desvio padrão entre execuções vs N (escala log-log) e erro padrão teórico √(p(1−p)/N). Fonte: elaborado pela autora (2026), a partir do artefato ela_preditivo.*

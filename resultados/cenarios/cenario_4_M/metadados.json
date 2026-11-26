@@ -2,8 +2,13 @@
   "pacote": "ela_preditivo",
   "versao": "0.1.0",
   "aviso_legal": "AVISO: instrumento experimental de apoio à decisão no aconselhamento genético preditivo da ELA, construído com dados sintéticos e parâmetros populacionais da literatura. Não constitui diagnóstico, não substitui o julgamento clínico e não deve ser usado isoladamente em decisões sobre pacientes.",
-  "data": "2026-11-13T16:47:00",
-  "loci": 0,
+  "data": "2026-11-25T21:45:17",
+  "horizonte": 90.0,
+  "tabela_variantes": "data/variantes_curadas.csv",
+  "loci": [
+    "SOD1 p.Asp91Ala"
+  ],
+  "tempo_total_s": 3.54,
   "seed": 42,
   "n": 10000,
   "motor": "pymc",
@@ -43,13 +48,13 @@
       "por_classe": {
         "nao_anotada": 3,
         "benigna": 1,
-        "conflitante": 1
+        "risco": 1
       },
-      "n_risco": 0,
+      "n_risco": 1,
       "n_vus": 0,
-      "n_conflitante": 1,
+      "n_conflitante": 0,
       "proporcao_vus": 0.0,
-      "proporcao_conflitante": 0.5,
+      "proporcao_conflitante": 0.0,
       "montagem": "GRCh38",
       "montagem_coerente": true
     },
@@ -67,17 +72,19 @@
       "por_classe": {
         "nao_anotada": 3,
         "benigna": 1,
-        "conflitante": 1
+        "risco": 1
       },
-      "n_risco": 0,
+      "n_risco": 1,
       "n_vus": 0,
-      "n_conflitante": 1,
+      "n_conflitante": 0,
       "proporcao_vus": 0.0,
-      "proporcao_conflitante": 0.5,
+      "proporcao_conflitante": 0.0,
       "montagem": "GRCh38",
       "montagem_coerente": true
     }
   },
   "loci_descartados": [],
+  "familiares": null,
+  "linhagens": null,
   "saida_limpa": []
 }

@@ -21,6 +21,10 @@
 | cenário 3 | C9orf72 com penetrância de coorte familiar (Murphy 2017) | SOD1 p.Ala5Val | 0.5387 | 0.2694 | 0.2719 | 50.8673 | 51.0792 |
 | cenário 3 | C9orf72 com penetrância de coorte familiar (Murphy 2017) | C9orf72 expansão GGGGCC | 0.9 | 0.45 | 0.4528 | 59.3045 | 59.152 |
 | cenário 3 | C9orf72 com penetrância de coorte familiar (Murphy 2017) | qualquer lócus |  | 0.5981 | 0.6021 |  | 54.9001 |
+| cenário 4 | literatura (Douglas & Baralle 2024; Murphy 2017) | SOD1 p.Asp91Ala | 0.5387 | 0.1347 | 0.1371 | 50.8673 | 50.1014 |
+| cenário 4 | literatura (Douglas & Baralle 2024; Murphy 2017) | qualquer lócus |  | 0.1347 | 0.1371 |  | 50.1014 |
+| cenário 4 | exemplo do orientador (penetrance_max e Weibull fixos) | SOD1 p.Asp91Ala | 0.9 | 0.225 | 0.2215 | 46.0891 | 46.1504 |
+| cenário 4 | exemplo do orientador (penetrance_max e Weibull fixos) | qualquer lócus |  | 0.225 | 0.2215 |  | 46.1504 |
 | cenário 5 | literatura (Douglas & Baralle 2024; Murphy 2017) | TARDBP p.Met337Val | 0.3831 | 0.1916 | 0.1997 | 58.3 | 58.3094 |
 | cenário 5 | literatura (Douglas & Baralle 2024; Murphy 2017) | FUS p.Arg521Cys | 0.1919 | 0.096 | 0.0951 | 46.7083 | 46.9865 |
 | cenário 5 | literatura (Douglas & Baralle 2024; Murphy 2017) | qualquer lócus |  | 0.2691 | 0.2775 |  | 55.3146 |

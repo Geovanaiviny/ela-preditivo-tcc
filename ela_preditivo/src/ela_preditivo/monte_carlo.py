@@ -16,7 +16,13 @@ import pandas as pd
 from scipy import stats
 
 from .calibracao import Parametros
-from .exato import DistribuicaoInicio, combinar_independentes, cpt_segregacao, media_beta, prob_portador
+from .exato import (
+    DistribuicaoInicio,
+    combinar_independentes,
+    cpt_segregacao_tau,
+    media_beta,
+    prob_portador_tau,
+)
 
 
 @dataclass
@@ -33,14 +39,36 @@ class Locus:
     dist: DistribuicaoInicio  # já deslocada pelo efeito do sexo
     pen_fixa: float | None = None  # análise de sensibilidade: penetrância fixa em vez de Beta
     rs: str | None = None
+    # Probabilidade de o descendente receber o alelo de risco por cada linhagem. None = linhagem informada pelo
+    # próprio genitor, e vale o padrão de sempre, τ = dosagem/2. Um valor explícito aparece quando o genitor não
+    # tem VCF e a linhagem foi reconstruída a partir de avô, avó, tio ou tia (ver `linhagem.py`).
+    tau_mae_explicito: float | None = None
+    tau_pai_explicito: float | None = None
+    origem_mae: str = "mãe"
+    origem_pai: str = "pai"
 
     @property
     def recessivo(self) -> bool:
         return self.heranca == "recessiva"
 
     @property
+    def tau_mae(self) -> float:
+        """P(alelo de risco vindo da linhagem materna)."""
+        return self.dosagem_mae / 2.0 if self.tau_mae_explicito is None else float(self.tau_mae_explicito)
+
+    @property
+    def tau_pai(self) -> float:
+        """P(alelo de risco vindo da linhagem paterna)."""
+        return self.dosagem_pai / 2.0 if self.tau_pai_explicito is None else float(self.tau_pai_explicito)
+
+    @property
+    def linhagem_reconstruida(self) -> bool:
+        """True quando pelo menos uma linhagem veio de um parente que não é o próprio genitor."""
+        return self.tau_mae_explicito is not None or self.tau_pai_explicito is not None
+
+    @property
     def p_portador_exato(self) -> float:
-        return prob_portador(self.dosagem_mae, self.dosagem_pai, self.heranca)
+        return prob_portador_tau(self.tau_mae, self.tau_pai, self.heranca)
 
     @property
     def pen_media(self) -> float:
@@ -73,6 +101,7 @@ def loci_de_vetor(
             continue
         g = parametros.genes[v.gene]
         dist = (distribuicoes or {}).get(v.gene, g.inicio).deslocar(g.delta_sexo.get(sexo, 0.0) if sexo else 0.0)
+        tau_m, tau_p = v.get("tau_mae"), v.get("tau_pai")
         loci.append(
             Locus(
                 gene=v.gene,
@@ -85,6 +114,10 @@ def loci_de_vetor(
                 dist=dist,
                 pen_fixa=(penetrancia_fixa or {}).get(v.gene),
                 rs=v.rs if isinstance(v.rs, str) else None,
+                tau_mae_explicito=(None if tau_m is None or pd.isna(tau_m) else float(tau_m)),
+                tau_pai_explicito=(None if tau_p is None or pd.isna(tau_p) else float(tau_p)),
+                origem_mae=str(v.get("origem_mae") or "mãe"),
+                origem_pai=str(v.get("origem_pai") or "pai"),
             )
         )
     return loci
@@ -194,7 +227,7 @@ class ResultadoSimulacao:
         linhas = []
         for j, l in enumerate(self.loci):
             obs = np.bincount(self.dose[:, j], minlength=3)[:3]
-            esp = cpt_segregacao(l.dosagem_mae, l.dosagem_pai) * self.n
+            esp = cpt_segregacao_tau(l.tau_mae, l.tau_pai) * self.n
             mask = esp > 0
             chi2, p = stats.chisquare(obs[mask], esp[mask]) if mask.sum() > 1 else (0.0, 1.0)
             linhas.append(
@@ -240,8 +273,8 @@ def simular_numpy(loci: list[Locus], n: int = 10_000, seed: int = 42) -> Resulta
     t0 = time.perf_counter()
     rng = np.random.default_rng(seed)
     L = len(loci)
-    dm = np.array([l.dosagem_mae for l in loci], float) / 2
-    dp = np.array([l.dosagem_pai for l in loci], float) / 2
+    dm = np.array([l.tau_mae for l in loci], float)
+    dp = np.array([l.tau_pai for l in loci], float)
     rec = np.array([l.recessivo for l in loci])
     alelo_mae = rng.random((n, L)) < dm
     alelo_pai = rng.random((n, L)) < dp

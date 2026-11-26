@@ -44,6 +44,35 @@ Relatório (relatorio.py · pipeline.py · cli.py): tabelas CSV/Markdown, figura
 
 O exemplo enviado pelo orientador (`../exemplo_maquina_tcc_ela.py`) tem as mesmas três camadas; o que foi mantido, evoluído e corrigido está em `../docs/06_base_exemplo_professor.md`.
 
+## 1.1 Delimitação da personalização (o que o artefato personaliza e o que não personaliza)
+
+Esta seção delimita o alcance da palavra *personalizado* na pergunta-problema do TCC. Vale para o relatório de
+cada execução (seção "Delimitação da personalização") e para a interface, que exibem este mesmo texto, vindo da
+constante única `ela_preditivo.DELIMITACAO_PERSONALIZACAO`.
+
+| O artefato personaliza por… | O artefato **não** usa |
+|---|---|
+| variantes de risco identificadas nos VCFs dos **dois genitores** | **histórico familiar de doença**: quem adoeceu, com que idade, em quantas gerações — não é coletado nem calculado |
+| laudo de repetições GGGGCC do C9orf72 | **ancestralidade**: não é inferida nem usada; não há ajuste populacional |
+| **sexo** do descendente (efeito documentado só para o C9orf72) | **interação entre genes**: os lóci são combinados sob independência |
+| **avô, avó, tio ou tia** de uma linhagem, quando o genitor não tem VCF (seção 5.2) | **parente não portador** como evidência, e parentesco além de genitores, avós e tios |
+| **idade atual** sem sintomas (condiciona o risco) | fatores modificadores, oligogenia, epistasia, mosaicismo, variantes de novo e faseamento |
+
+Três pontos que o texto do TCC e a apresentação dos resultados precisam respeitar:
+
+1. **Genótipo dos pais não é histórico familiar.** O artefato lê o genótipo dos dois genitores — informação
+   genética da família —, mas não o histórico clínico da família. Dizer que ele "usa histórico familiar" seria
+   atribuir-lhe uma capacidade que não está implementada.
+2. **Ancestralidade não é avaliada.** As penetrâncias (DOUGLAS; BARALLE, 2024) e as curvas de idade de início
+   vêm de coortes europeias e norte-americanas e são aplicadas igualmente a qualquer pessoa. Não há coortes
+   brasileiras entre as fontes, e isso é uma limitação de validade externa, não um parâmetro ajustável.
+3. **O que resta é uma personalização real, mas delimitada**: o resultado é específico do casal e do
+   descendente informados, não um perfil familiar e ancestral completo.
+
+O único ponto do artefato que toca a estrutura de gerações é o parâmetro de **antecipação** do C9orf72
+(`genes.C9orf72.antecipacao` no YAML), que vem **desligado** e, portanto, hoje não participa de nenhum cálculo
+(seção 9 e `src/ela_preditivo/repeticoes.py`).
+
 ## 2. Modelo probabilístico (resumo; detalhes em `../docs/02_modelo_matematico.md`)
 
 Para cada lócus de risco g (um gene e uma variante), com dosagens parentais `d_m, d_f ∈ {0, 1, 2}` lidas dos VCFs:
@@ -69,6 +98,36 @@ Fórmulas exatas de referência: dominante `P(C) = 1 − (1 − d_m/2)(1 − d_f
 | Cenários familiares | `data/sinteticos/` (gerados por `cenarios.py`, seed 2026) | VCF 4.2, GRCh38, uma amostra por arquivo, com ruído para exercitar filtros (benigna, não anotada, fora dos genes, baixa qualidade, multialélica) |
 
 A expansão do C9orf72 **não é lida do VCF**: o fluxo de variantes curtas não a detecta e o TCC (4.2.1) a trata como parâmetro do laudo laboratorial. Informe o nº de repetições do maior alelo de cada genitor (`--c9orf72-mae 45`, `--c9orf72-pai 2 45` para os dois alelos). Limiar: ≥ 30 repetições patogênico, 24–29 intermediário (configurável). Um VCF no estilo ExpansionHunter (`ALT=<STRn>`, `REPCN`) ainda é lido como caminho secundário; se divergir do laudo, prevalece o laudo e a divergência fica no relatório.
+
+### 3.1 Regra qualificada para classificação conflitante (TCC 4.2.2)
+
+A regra 4.2.2 diz que só *Pathogenic* e *Likely pathogenic* sustentam risco; *VUS* e *Conflicting classifications
+of pathogenicity* são contadas à parte (Quadro 15) e não sustentam. Isso derruba a **SOD1 p.Asp91Ala (D90A)**, que
+o ClinVar classifica como conflitante e que a literatura de ELA trata como causadora em homozigose.
+
+Em vez de abrir uma exceção para essa variante, o artefato lê a informação que o próprio ClinVar já fornece e que
+a regra binária descartava. Uma variante conflitante sobe para a classe `risco` **somente** quando as duas
+condições valem:
+
+- **(a)** mais da metade das classificações contadas na abertura do conflito (`ClassificacaoConflitante` /
+  `CLNSIGCONF`) é *Pathogenic* ou *Likely pathogenic*;
+- **(b)** o `PhenotypeList` (`CLNDN`) registra um fenótipo de **ELA** com modo de herança declarado
+  (*autosomal dominant* ou *autosomal recessive*).
+
+Declarados os dois modos, a linha fica **pendente**: só é aceita se a tabela curada definir a herança; senão
+permanece conflitante e o caso é reportado com aviso. Os critérios ficam em `regra_conflitante` no YAML, com
+`confirmar: true` — o limiar de maioria é **escolha metodológica**, não valor de literatura. Bloco vazio
+(`tabela_anotacao(..., regra={})`) desliga a regra.
+
+**Quão estreita é a exceção.** Aplicada à base real inteira: **73 variantes conflitantes, 1 aceita** — a
+p.Asp91Ala, com 14 de 20 classificações patogênicas ou provavelmente patogênicas (70 %) e herança recessiva
+declarada no fenótipo de ELA. O número é fixado em teste (`test_impacto_da_regra_qualificada_na_base_real`).
+
+A classe muda; o dado de origem não. O relatório mostra o `clnsig` original (*Conflicting*), a abertura do
+conflito, a proporção e a herança usada, em `nota_regra` e na seção Resultado. Como Douglas e Baralle (2024)
+excluíram a p.Asp91Ala da estimativa de penetrância do SOD1, usar a penetrância do gene para homozigotos D91A é
+aproximação: ela está declarada em `penetrancia_excecoes` no YAML e sai como limitação no relatório de toda
+execução em que a variante entra.
 
 ## 4. Instalação
 
@@ -96,7 +155,7 @@ Chamar o `python.exe` pelo caminho completo evita a política de execução que 
 
 Dependências pinadas em `pyproject.toml`: pymc 5.28.5, lifelines 0.30.3 (versão citada no TCC), numpy 2.x, pandas 2.x, scipy, matplotlib, seaborn, pyvcf3 1.0.4 (fork mantido do PyVCF, `import vcf`), biopython, pyyaml; pytest para os testes.
 
-> **Sem o subconjunto real do ClinVar.** `dados_reais/` fica fora do versionamento, então quem clona o repositório não a recebe. Sem ela o artefato continua funcionando, anotando apenas pela tabela curada (`data/variantes_curadas.csv`), e o relatório declara isso em "Qualidade dos dados". Duas diferenças aparecem: cinco testes são pulados, e o **cenário 4 passa a produzir resultados**, porque a tabela curada classifica a SOD1 p.Asp91Ala como patogênica de herança recessiva, enquanto o ClinVar real a classifica como conflitante (ver `../docs/04_decisoes.md`, D18). Os números de `resultados/` neste repositório foram gerados **com** a base real. Para reproduzi-los, coloque `base_consolidada_ela.csv` em `dados_reais/` na raiz ou aponte `ELA_DADOS_BRUTOS` para a pasta que a contém.
+> **Sem o subconjunto real do ClinVar.** `dados_reais/` fica fora do versionamento, então quem clona o repositório não a recebe. Sem ela o artefato continua funcionando, anotando apenas pela tabela curada (`data/variantes_curadas.csv`), e o relatório declara isso em "Qualidade dos dados". Cinco testes são pulados. O **cenário 4 produz os mesmos números nas duas fontes**: pela tabela curada, que classifica a SOD1 p.Asp91Ala como patogênica de herança recessiva; pela base real, pela **regra qualificada para classificação conflitante** (seção 3.1). Os números de `resultados/` neste repositório foram gerados **com** a base real. Para reproduzi-los, coloque `base_consolidada_ela.csv` em `dados_reais/` na raiz ou aponte `ELA_DADOS_BRUTOS` para a pasta que a contém.
 
 ## 5. Uso
 
@@ -117,7 +176,115 @@ ela-preditivo tudo --saida resultados --seed 42
 
 # 5) atualizar a base ClinVar: baixa a release mensal (4 genes) para dados_reais/, registra a versão e compara com a anterior
 ela-preditivo atualizar-base --baixar                      # ou --base dados_reais/clinvar_ela_4genes.vcf --release 2026-09-28; --listar mostra o registro
+
+# 6) interface de tela única (envio do CSV do paciente + VCF da mãe + VCF do pai, resultados na mesma tela)
+pip install -e "./ela_preditivo[interface]"                # o Flask é dependência opcional
+ela-preditivo interface --porta 8000                       # abre em http://127.0.0.1:8000
+
+# 7) validação estatística em coorte sintética de famílias com verdade conhecida
+ela-preditivo validar --saida resultados/validacao --n 20000 --sexo F
+
+# 8) modelo de Cox como comparação ao modelo de cura mista
+ela-preditivo comparar-cox --vcf-mae ela_preditivo/data/sinteticos/cenario_3_mae.vcf \
+                           --vcf-pai ela_preditivo/data/sinteticos/cenario_3_pai.vcf \
+                           --c9orf72-mae 45 --saida resultados/cox
 ```
+
+### 5.1 Interface de tela única
+
+Uma única página recebe os três arquivos obrigatórios, valida, executa e mostra o resultado no mesmo lugar:
+
+| Campo | Conteúdo | Validação |
+|---|---|---|
+| CSV do paciente | uma linha; colunas `sexo` e `idade_atual` obrigatórias; `nome`, `descricao` e `c9orf72_<parentesco>` opcionais | `paciente.ler_csv_paciente` (sexo ∈ {M, F}; idade ≥ 0 e ≤ horizonte; repetições inteiras, até dois alelos) |
+| VCFs dos familiares | um ou mais arquivos GRCh38 com coluna de amostra, cada um com o **parentesco declarado** | `ingestao.ler_vcf` (montagem, filtro de qualidade, regiões, multialélicos) + `linhagem.resolver_fontes` |
+
+Modelo do CSV em `data/paciente_exemplo.csv`, e também baixável pela própria tela. As colunas reaproveitam o
+vocabulário já existente no projeto: `nome`, `descricao`, `c9orf72_mae` e `c9orf72_pai` são as mesmas de
+`data/sinteticos/cenarios.csv`, e `sexo`/`idade_atual` são os parâmetros homônimos de `pipeline.executar`.
+Nenhum formato novo foi inventado, e a contagem de repetições do C9orf72 continua vindo do laudo laboratorial
+(TCC 4.2.1) — só muda de veículo, da linha de comando para a coluna do CSV.
+
+A execução é bloqueada enquanto faltar qualquer um dos três arquivos ou enquanto algum for inválido, e os erros
+aparecem listados na própria tela. O resultado traz as estimativas por lócus e combinada, a curva F(t) com banda
+de credibilidade de 95 %, o risco condicional à idade informada, a qualidade dos arquivos, as figuras do
+pipeline e a delimitação da personalização (seção 1.1). Todos os números vêm de `pipeline.executar`: a interface
+é camada de interação, não um segundo fluxo de cálculo.
+
+### 5.2 Quando um genitor não tem VCF: avós e tios
+
+No aconselhamento real o VCF dos dois genitores nem sempre existe — um deles pode ter falecido, ou só há
+material de um avô, de uma avó, ou de um tio ou tia. A tela aceita **um ou mais VCFs**, cada um com o
+parentesco declarado num seletor ao lado do arquivo (o parentesco não pode ser deduzido do arquivo e muda o
+cálculo, por isso é sempre explícito). Na linha de comando, o equivalente é `--familiar PARENTESCO=ARQUIVO`,
+repetível.
+
+Parentescos aceitos: `mae`, `pai`, `avo_materna`, `avo_materno`, `avo_paterna`, `avo_paterno`, `tio_materno`,
+`tio_paterno`.
+
+**Como entra no modelo.** Em todo o núcleo a transmissão é uma única probabilidade de Bernoulli: o descendente
+recebe o alelo de risco de cada linhagem com probabilidade τ. Com o genótipo do genitor conhecido, τ = dosagem/2
+— é o que o artefato sempre fez. Sem ele, basta **marginalizar sobre o genótipo não observado do genitor**, e o
+resultado continua sendo um único τ. A marginalização é **exata**, não aproximação: o descendente recebe
+exatamente um alelo de cada linhagem e nenhuma outra variável do modelo depende do genótipo do genitor, logo
+P(alelo) = E[dosagem do genitor]/2 (propriedade de Markov do pedigree).
+
+| O que se tem daquela linhagem | E[dosagem do genitor] | τ |
+|---|---|---|
+| o próprio genitor, dosagem d | d | d/2 |
+| um avô ou avó, dosagem d | d/2 | d/4 |
+| avô e avó, dosagens d₁ e d₂ | (d₁+d₂)/2 | (d₁+d₂)/4 |
+| tio ou tia portador, dosagem d ≥ 1 | d/2 | d/4 |
+| nada | — | 0, com aviso |
+
+Uma fórmula só cobre todas as linhas: **τ = (D/2) · f**, com D = soma das dosagens das fontes daquela linhagem
+e f = 1 para o genitor, 1/2 para a geração dos avós. Tio ou tia portador cai na mesma conta que um avô: se o
+tio carrega a variante e ela foi herdada, um dos avós é portador obrigatório, o genitor é portador com
+probabilidade 1/2 e transmite com probabilidade 1/2 — τ = 1/4, igual a um avô heterozigoto.
+
+**Prioridade dentro de uma linhagem**: o próprio genitor; senão avô e/ou avó; senão tio ou tia portador; senão
+τ = 0 com aviso. Quando o genitor tem VCF, os parentes daquela linhagem **não acrescentam nada** e ficam
+registrados como não utilizados — é a propriedade de Markov, não descuido.
+
+**O que não é feito, e por quê** (Tabela 15 do relatório):
+
+- **tio ou tia não portador não é usado como evidência**: exigiria uma priori sobre o genótipo dos avós e, com
+  ela, a frequência alélica populacional da variante, desconhecida ou ausente da base para variantes
+  patogênicas raras de ELA; arbitrá-la mudaria o resultado sem fundamento;
+- **verossimilhança completa de pedigree** (peeling de Elston-Stewart, todos os parentes como evidência
+  simultânea) fica como trabalho futuro;
+- **irmãos, primos, bisavós e consanguinidade** não são modelados, e **variante de novo** não é considerada;
+- o avô ou avó cujo VCF não foi enviado é tratado como **não portador** — hipótese usual para variante rara e
+  conservadora, porque não infla o risco.
+
+Com `--familiar`, o relatório ganha a Tabela 14 (reconstrução de cada linhagem, com a conta de τ por lócus) e a
+Tabela 15 (hipóteses e limites), além da seção "Linhagens materna e paterna". Sem `--familiar`, nada disso é
+gravado e o caminho clássico mãe + pai permanece idêntico.
+
+### 5.2.1 Laudo de repetições do C9orf72
+
+A expansão GGGGCC do C9orf72 **não aparece no VCF** de variantes curtas: ela é medida por exame separado
+(Repeat-Primed PCR / Southern blot). Por isso o número de repetições é informado à parte, de duas formas
+equivalentes:
+
+- **Na tela:** campo `C9orf72: repetições` ao lado de cada arquivo enviado, na própria linha do parente.
+- **No CSV:** coluna `c9orf72_<parentesco>` (ex.: `c9orf72_mae`, `c9orf72_avo_materna`).
+
+Se os dois informarem o mesmo parentesco com números diferentes, a análise é recusada com mensagem de conflito —
+o sistema não decide sozinho qual vale. Se nenhum laudo for informado, a análise segue, mas com aviso explícito
+de que o C9orf72 ficou de fora. Um laudo informado para um parentesco cujo VCF não foi enviado é descartado e o
+descarte é avisado, porque não há linhagem a que associá-lo.
+
+Limiares usados (`config/parametros_literatura.yaml`): ≥ 30 repetições = expansão patogênica;
+24–29 = alelo intermediário, registrado e sinalizado, não tratado como patogênico.
+
+### 5.3 Referência visual
+
+A referência visual é a interface descrita na seção 6 do artigo do orientador (COSTA, F. C. *Predição de
+desempenho de alunos de graduação em disciplinas de programação*. CESAR School, 2022) — abas de etapa, campos
+de upload tracejados com rótulo descritivo, botão primário azul, tabela de resultados com etiquetas coloridas e
+cartão de síntese. O backend em Flask é o que aquele artigo documenta; o frontend é HTML/CSS/JS próprio, sem
+etapa de build e sem dependência de rede, para não introduzir Node num artefato que é Python puro.
 
 Opções de `executar`: `--motor {pymc,numpy}` (o outro motor roda sempre como verificação cruzada), `--config` (YAML alternativo), `--tabela-variantes` (CSV de anotação alternativo), `--horizonte` (padrão 90 anos), `--sem-figuras`. A pasta de saída é limpa das saídas de uma execução anterior antes de gravar (só os nomes que o próprio artefato produz; outros arquivos ficam). Toda saída grava `metadados.json` com seed, N, versões, caminhos, release e sha256 da base ClinVar, lóci descartados e a limpeza feita, para reprodução.
 
@@ -152,6 +319,19 @@ Por execução (`executar`):
 | `figuras/figura_08_hazard.png` | h(t) com a faixa 60–75 anos (pico de incidência populacional, só referência; comparada apenas com o pico do risco combinado) |
 | `curvas.csv`, `variantes_ingeridas_anotadas.csv`, `metadados.json` | dados brutos e proveniência |
 
+Execução com laudo do C9orf72 (`executar --c9orf72-mae/pai`), além do acima: Tabela 11 (alelos GGGGCC por
+genitor, com classe pelo limiar), Tabela 12 (transmissão alelo a alelo, com a conferência de equivalência com a
+fórmula de dosagem) e Tabela 13 (o que a modelagem por repetições sustenta e o que não sustenta).
+
+Validação estatística (`validar`): Tabelas V1 (Brier Score com IPCW), V2 (curva de calibração por Kaplan-Meier),
+V3 (C-index de Harrell e AUC dependente do tempo em 10 e 20 anos, em desenho de landmark), V4 (MAE da idade de
+início por gene), V5 e V5b (cobertura dos intervalos de 95 %), V6 (divergência KS e Wasserstein entre curvas
+estimadas e teóricas), V7 (robustez a falsos positivos e negativos) e V8 (tornado); Figuras V1 a V5.
+
+Comparação com Cox (`comparar-cox`): Tabelas C1 (coeficientes e razões de risco), C2 (teste de riscos
+proporcionais por resíduos de Schoenfeld), C3 (comparação por estrato genotípico contra a curva teórica) e C4
+(quadro de diferenças entre as abordagens); Figura C1.
+
 Avaliação (`avaliar`): Tabela 5 (estabilidade por N × 30 sementes vs erro padrão teórico), Tabela 6 (calibração das priors), Tabela 7 (coerência das curvas, com o pico de h(t) por lócus e do risco combinado; a faixa 60–75 anos só é comparada com o combinado, como referência), Tabela 8 (tempos PyMC × NumPy), Tabela 9 (sensibilidade: literatura × exemplo do orientador × C9orf72 de coorte familiar); Figuras 2 (priors), 3 (G(t) ajustadas vs literatura) e 7 (DP vs N, log-log).
 
 Todas as legendas saem no padrão "Tabela N — ... / Figura N — ...; Fonte: elaborado pela autora (2026)". Números em tabelas usam ponto decimal (padrão do CSV); o texto do TCC pode converter para vírgula.
@@ -166,20 +346,20 @@ Execução definitiva em 24/10/2026 (`ela-preditivo tudo --saida resultados --se
 
 | Cenário (TCC, 4.5) | Lócus de risco | P(portador) | Risco vitalício [IC 95 %] | Idade mediana de início, anos (F / M) |
 |---|---|---|---|---|
-| 1. Pai heterozigoto SOD1 p.Ala5Val × mãe selvagem | SOD1 A4V | 0,50 | 26,9 % [16,3–37,2] | 50,3 |
+| 1. Pai heterozigoto SOD1 p.Ala5Val × mãe selvagem | SOD1 A4V | 0,50 | 26,9 % [16,3–37,2] | 50,9 |
 | 2. Mãe com expansão C9orf72 (45 repetições) × pai selvagem | C9orf72 | 0,50 | 16,6 % [10,2–23,7] | 59,3 / 57,3 |
-| 3. Pai het. SOD1 p.Ala5Val × mãe com expansão C9orf72 (exemplo literal do TCC) | C9orf72 | 0,50 | 16,6 % [10,2–23,7] | 59,3 / 57,3 |
-| | SOD1 A4V | 0,50 | 26,9 % [16,3–37,2] | 50,3 |
-| | qualquer lócus | 0,75 | 39,1 % [24,9–52,1] | 53,0 / 52,3 (primeiro início) |
-| 4. Ambos os pais het. SOD1 p.Asp91Ala (recessiva) | SOD1 D91A | 0,25 | 13,5 % [8,2–18,6] | 50,3 |
-| 5. Pai het. TARDBP p.Met337Val × mãe het. FUS p.Arg521Cys | TARDBP M337V | 0,50 | 19,2 % [10,5–28,7] | 54,2 |
-| | FUS R521C | 0,50 | 9,6 % [6,3–13,3] | 42,8 |
-| | qualquer lócus | 0,75 | 26,9 % [16,2–38,2] | 50,5 |
+| 3. Pai het. SOD1 p.Ala5Val × mãe com expansão C9orf72 (exemplo literal do TCC) | SOD1 A4V | 0,50 | 26,9 % [16,3–37,2] | 50,9 |
+| | C9orf72 | 0,50 | 16,6 % [10,2–23,7] | 59,3 / 57,3 |
+| | qualquer lócus | 0,75 | 39,1 % [28,8–48,6] | 52,8 / 52,2 (primeiro início) |
+| 4. Ambos os pais het. SOD1 p.Asp91Ala (recessiva) | SOD1 D91A | 0,25 | 13,5 % [8,2–18,6] | 50,9 |
+| 5. Pai het. TARDBP p.Met337Val × mãe het. FUS p.Arg521Cys | TARDBP M337V | 0,50 | 19,2 % [10,5–28,7] | 58,3 |
+| | FUS R521C | 0,50 | 9,6 % [6,3–13,3] | 46,7 |
+| | qualquer lócus | 0,75 | 26,9 % [18,5–35,9] | 55,8 (primeiro início) |
 
 O que os números mostram:
 
 - **Transmissão ≠ manifestação.** Nos cenários dominantes a probabilidade de herdar é sempre 50 %, mas o risco de adoecer vai de 9,6 % (FUS) a 26,9 % (SOD1), porque a penetrância é incompleta e varia por gene (TCC, 4.1). O intervalo de credibilidade carrega a incerteza publicada da penetrância até o resultado final.
-- **Herança recessiva** (cenário 4): só o homozigoto está em risco, P(portador) cai para 25 % e o risco vitalício para 13,5 %, mesmo com os dois pais portadores.
+- **Herança recessiva** (cenário 4): só o homozigoto está em risco, P(portador) cai para 25 % e o risco vitalício para 13,5 %, mesmo com os dois pais portadores. A variante (SOD1 p.Asp91Ala) é conflitante no ClinVar e entra pela regra qualificada da seção 3.1, com a aproximação de penetrância declarada no relatório.
 - **Dois genes na família** (cenário 3): 75 % de chance de herdar pelo menos uma variante e 39,1 % de manifestar, sob independência entre lóci.
 - **Sexo**: no C9orf72 o descendente masculino manifesta 2 anos antes (57,3 vs 59,3 anos); nos demais genes não há evidência no TCC e o efeito é nulo por construção.
 - **Idade atual sem sintomas** (cenário 3, descendente feminina): aos 40 anos o risco nos próximos 20 anos é 23,5 % e o vitalício residual 35,0 %; aos 60 anos caem para 14,8 % e 14,9 %; a probabilidade de portar SOD1 p.Ala5Val, dado assintomático aos 60, cai de 50 % para 36,3 % (atualização bayesiana).
@@ -225,9 +405,16 @@ ela_preditivo/
     avaliacao.py       aderencia, estabilidade, tempos, coerencia, sensibilidade
     relatorio.py       figuras 1 a 8, salvar_tabela, escrever_relatorio, escrever_metadados
     atualizacao.py     baixar_clinvar, registrar_versao, comparar_versoes, atualizar (versões da base ClinVar)
-    pipeline.py        executar, avaliar, tudo (limpam a pasta de saída no início)
-    cli.py             ela-preditivo {gerar-cenarios | executar | avaliar | tudo | atualizar-base}
-  tests/               111 testes (pytest)
+    pipeline.py        executar, avaliar, tudo, validar, comparar_cox (limpam a pasta de saída no início)
+    cli.py             ela-preditivo {gerar-cenarios | executar | avaliar | tudo | atualizar-base | interface | validar | comparar-cox}
+    paciente.py        ler_csv_paciente: CSV cadastral do descendente (sexo, idade atual, laudo do C9orf72)
+    linhagem.py        linhagens materna e paterna reconstruídas de avô, avó, tio ou tia quando falta o genitor
+    validacao.py       calibração (Brier, curva), discriminação (C-index, AUC(t)), MAE por gene, cobertura dos
+                       intervalos, divergência KS/Wasserstein, robustez a FP/FN e tornado
+    cox.py             CoxPHFitter na coorte sintética e comparação com o modelo de cura mista
+    repeticoes.py      transmissão do C9orf72 alelo a alelo, limiar de expansão e antecipação (desligada)
+    interface/         app.py (Flask) + templates/index.html + static/ — tela única, dependência opcional
+  tests/               248 testes (pytest)
 ```
 
 ## 10. Dicionário de dados (colunas principais)
@@ -256,21 +443,37 @@ ela_preditivo/
 ## 11. Testes
 
 ```bash
-pytest -q ela_preditivo/tests        # 111 testes, ~20 s (5 deles só rodam com dados_reais/ presente)
+pytest -q ela_preditivo/tests        # 248 testes (243 passam, 5 só rodam com dados_reais/ presente), ~85 s
 ```
 
 Cobrem: CPT e fórmulas exatas; calibração (Beta reproduz ponto e limite inferior do IC; Weibull recupera parâmetros conhecidos e a mediana de 58 anos de Murphy); geração e leitura dos VCFs (normalização de cromossomo, regiões, multialélicos, expansão, filtros); anotação (classes, estrelas, cruzamento por posição e por rs, limiar de repetições, carregador de `variant_summary`); vetor de dosagem nos 5 cenários; aderência PyMC ≈ NumPy ≈ exato; recessividade; reprodutibilidade por seed; efeito do sexo; condicionamento por idade; Lifelines (censura, KM = F(∞), cura mista recupera π, λ, ρ; risco condicional KM ≈ analítico); pipeline e CLI de ponta a ponta; regras do artefato vindas do texto do TCC e da robustez do pipeline (`test_regras_do_artefato.py`: genótipo indeterminado, classe conflitante, estatísticas em forma fechada, N pequeno sem ajuste da Lifelines, DataFrame como tabela curada, limpeza da pasta, limiares do TCC 4.3, faixa 60–75 só no combinado, banda combinada, VUS-high e valores mistos, laudo sem linha de repetição, fileDate fixo); atualização de bases (`test_atualizacao.py`: registro, comparação entre releases, download filtrado a partir de um arquivo local e CLI).
+
+Acrescentados com as melhorias desta revisão: `test_paciente_interface.py` (leitura e validação do CSV do
+paciente, bloqueio da execução sem os três arquivos, recusa de CSV e VCF inválidos, execução completa devolvendo
+os mesmos números do pipeline, curvas monótonas dentro da banda, figuras servidas só por nome conhecido);
+`test_validacao.py` (estimadores com censura conferidos contra casos de resposta conhecida — Brier sem censura,
+AUC = Mann-Whitney, C-index perfeito e aleatório, correção do viés pelo IPCW —, calibração, cobertura,
+divergência, robustez e tornado); `test_cox.py` (coorte de regressão idêntica à de `sobrevivencia`, direção e
+ordem dos efeitos, rejeição de riscos proporcionais, superioridade da cura mista frente à curva teórica,
+incapacidade estrutural do Cox de representar risco zero); `test_repeticoes.py` (equivalência da transmissão
+alelo a alelo com a fórmula de dosagem em nove configurações, rastreio do alelo intermediário, antecipação
+desligada por padrão e preservação dos números do artefato); `test_linhagem.py` (τ generaliza a CPT sem mudar o
+caso conhecido, prioridade entre parentes, delegação idêntica a `vetor_dosagem` com mãe e pai, τ correto para
+avô, avó e tio, herança recessiva, e a marginalização conferida contra uma simulação direta de duas gerações
+avós → genitor → descendente).
 
 ## 12. Limitações e pontos a confirmar pela autora
 
 1. **Curvas de idade de SOD1, TARDBP e FUS são placeholders** (`confirmar: true`) até a autora transcrever as faixas etárias de Richard et al. (2026). Os pontos intermediários da curva do C9orf72 (45 e 70 anos) foram lidos aproximadamente da figura de Murphy et al. (2017) e devem ser digitalizados. O YAML já aceita, no lugar dos pontos, as estatísticas publicadas — média e desvio padrão (Berdyński et al., 2022) ou mediana e IQR (McFarlane et al., 2025) — resolvidas em forma fechada; adotá-las é decisão da autora (`../docs/04_decisoes.md`, decisão em aberto nº 8).
 2. **Prior Beta vs IC publicado**: os IC de Douglas & Baralle são simétricos em escala logarítmica; a Beta reproduz o ponto (mediana) e o limite inferior, mas subestima o limite superior (SOD1: 0,74 vs 0,886). O erro é reportado na Tabela 6; `calibracao_beta.peso_ponto: 0` no YAML inverte a prioridade (reproduz o IC e desloca a mediana).
 3. **Penetrância do C9orf72**: nível populacional de Douglas & Baralle (0,33); a curva de Murphy (coortes familiares, quase completa aos 80 anos) entra só como forma etária. A Tabela 9 mostra o efeito de usar π = 0,9.
-4. **Independência entre lóci** e ausência de fatores modificadores, oligogenia, mosaicismo, variantes de novo e faseamento.
+4. **Independência entre lóci** e ausência de fatores modificadores, oligogenia, mosaicismo, variantes de novo e faseamento. Ver a seção 1.1 para a delimitação completa do que é e do que não é personalizado (em particular: sem ancestralidade e sem histórico familiar de doença).
 5. **Efeito do sexo** documentado apenas para o C9orf72 (2 anos).
 6. **Populações de referência** europeias/norte-americanas (TCC, Quadro 6); ausência de coortes brasileiras.
 7. **Dados sintéticos**: o filtro de qualidade e a anotação foram exercitados com ruído controlado; o desempenho com arquivos VCF grandes (requisito não funcional) ainda não foi medido.
-8. **Ferramentas citadas no TCC**: Biopython não lê VCF (aqui normaliza o motivo de repetição); PyVCF é usado pela distribuição mantida `pyvcf3`. Sugere-se ajustar o texto das seções 3.3 e 4.4.D, e revisar a nomenclatura de F(t) e da função de risco instantâneo no texto do TCC.
+8. **C9orf72 por número de repetições**: a transmissão passou a ser modelada alelo a alelo, conservando a contagem, e o alelo intermediário (24–29) passou a ser rastreado e informado — mas sem risco atribuído, porque não há penetrância publicada para essa faixa. A idade de início **não** é modelada em função do tamanho da repetição (a literatura é contraditória e a medida no sangue não prediz o início) e a instabilidade intergeracional **não** é modelada quantitativamente (não há distribuição publicada do incremento por transmissão). A antecipação está parametrizada com a magnitude de VAN MOSSEVELDE et al. (2017) e vem **desligada**, com as ressalvas dos próprios autores registradas. Detalhes em `src/ela_preditivo/repeticoes.py` e na Tabela 13.
+9. **Validação estatística em dados sintéticos**: a coorte de validação é gerada pelo mesmo modelo que faz a predição, então calibração e cobertura medem a implementação e a propagação da incerteza, não validade externa.
+10. **Ferramentas citadas no TCC**: Biopython não lê VCF (aqui normaliza o motivo de repetição); PyVCF é usado pela distribuição mantida `pyvcf3`. Sugere-se ajustar o texto das seções 3.3 e 4.4.D, e revisar a nomenclatura de F(t) e da função de risco instantâneo no texto do TCC.
 
 ## 13. Trabalhos futuros
 

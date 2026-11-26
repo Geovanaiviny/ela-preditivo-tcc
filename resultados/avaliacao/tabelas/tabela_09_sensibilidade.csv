@@ -1,26 +1,30 @@
 cenario,conjunto_de_parametros,variante,penetrancia_media,p_manifesta_exato,p_manifesta_mc,idade_mediana_exata,idade_mediana_mc
-cenário 1,literatura (Douglas & Baralle 2024; Murphy 2017),SOD1 p.Ala5Val,0.5387262992281477,0.26936314961407387,0.2724,50.86727434356483,50.7377985490877
+cenário 1,literatura (Douglas & Baralle 2024; Murphy 2017),SOD1 p.Ala5Val,0.5387262992281477,0.26936314961407387,0.2724,50.86727434356482,50.7377985490877
 cenário 1,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.2693631496140738,0.2724,,50.7377985490877
 cenário 1,exemplo do orientador (penetrance_max e Weibull fixos),SOD1 p.Ala5Val,0.9,0.45,0.4474,46.08906359948552,46.26693603555155
 cenário 1,exemplo do orientador (penetrance_max e Weibull fixos),qualquer lócus,,0.44999999999999996,0.4474,,46.26693603555155
-cenário 2,literatura (Douglas & Baralle 2024; Murphy 2017),C9orf72 expansão GGGGCC,0.3327123135469123,0.16635615677345614,0.1749,59.3044619993133,58.807992871267594
-cenário 2,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.16635615677345617,0.1749,,58.807992871267594
-cenário 2,exemplo do orientador (penetrance_max e Weibull fixos),C9orf72 expansão GGGGCC,0.6,0.3,0.3002,58.617814588159526,58.68679278310859
-cenário 2,exemplo do orientador (penetrance_max e Weibull fixos),qualquer lócus,,0.30000000000000004,0.3002,,58.68679278310859
-cenário 2,C9orf72 com penetrância de coorte familiar (Murphy 2017),C9orf72 expansão GGGGCC,0.9,0.45,0.4457,59.3044619993133,59.429071984792266
-cenário 2,C9orf72 com penetrância de coorte familiar (Murphy 2017),qualquer lócus,,0.44999999999999996,0.4457,,59.429071984792266
-cenário 3,literatura (Douglas & Baralle 2024; Murphy 2017),SOD1 p.Ala5Val,0.5387262992281477,0.26936314961407387,0.2739,50.86727434356483,50.869199374666046
-cenário 3,literatura (Douglas & Baralle 2024; Murphy 2017),C9orf72 expansão GGGGCC,0.3327123135469123,0.16635615677345614,0.1717,59.3044619993133,58.889031509967374
-cenário 3,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.39090908804133917,0.3983,,52.935505669689775
+cenário 2,literatura (Douglas & Baralle 2024; Murphy 2017),C9orf72 expansão GGGGCC,0.3327123135501577,0.16635615677507884,0.1749,59.304461994790195,58.80799286605414
+cenário 2,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.16635615677507887,0.1749,,58.80799286605414
+cenário 2,exemplo do orientador (penetrance_max e Weibull fixos),C9orf72 expansão GGGGCC,0.6,0.3,0.3002,58.617814588159526,58.68679278310858
+cenário 2,exemplo do orientador (penetrance_max e Weibull fixos),qualquer lócus,,0.30000000000000004,0.3002,,58.68679278310858
+cenário 2,C9orf72 com penetrância de coorte familiar (Murphy 2017),C9orf72 expansão GGGGCC,0.9,0.45,0.4457,59.304461994790195,59.42907198044341
+cenário 2,C9orf72 com penetrância de coorte familiar (Murphy 2017),qualquer lócus,,0.44999999999999996,0.4457,,59.42907198044341
+cenário 3,literatura (Douglas & Baralle 2024; Murphy 2017),SOD1 p.Ala5Val,0.5387262992281477,0.26936314961407387,0.2739,50.86727434356482,50.869199374666046
+cenário 3,literatura (Douglas & Baralle 2024; Murphy 2017),C9orf72 expansão GGGGCC,0.3327123135501577,0.16635615677507884,0.1717,59.304461994790195,58.88903150486618
+cenário 3,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.3909090880425248,0.3983,,52.93550565680312
 cenário 3,exemplo do orientador (penetrance_max e Weibull fixos),SOD1 p.Ala5Val,0.9,0.45,0.4526,46.08906359948552,45.93279506728967
 cenário 3,exemplo do orientador (penetrance_max e Weibull fixos),C9orf72 expansão GGGGCC,0.6,0.3,0.2994,58.617814588159526,57.92443813253644
 cenário 3,exemplo do orientador (penetrance_max e Weibull fixos),qualquer lócus,,0.615,0.6131,,47.871204676063385
-cenário 3,C9orf72 com penetrância de coorte familiar (Murphy 2017),SOD1 p.Ala5Val,0.5387262992281477,0.26936314961407387,0.2719,50.86727434356483,51.07924905970951
-cenário 3,C9orf72 com penetrância de coorte familiar (Murphy 2017),C9orf72 expansão GGGGCC,0.9,0.45,0.4528,59.3044619993133,59.15198271978512
+cenário 3,C9orf72 com penetrância de coorte familiar (Murphy 2017),SOD1 p.Ala5Val,0.5387262992281477,0.26936314961407387,0.2719,50.86727434356482,51.07924905970951
+cenário 3,C9orf72 com penetrância de coorte familiar (Murphy 2017),C9orf72 expansão GGGGCC,0.9,0.45,0.4528,59.304461994790195,59.15198271504933
 cenário 3,C9orf72 com penetrância de coorte familiar (Murphy 2017),qualquer lócus,,0.5981497322877405,0.6021,,54.90014602192859
-cenário 5,literatura (Douglas & Baralle 2024; Murphy 2017),TARDBP p.Met337Val,0.38313173817517326,0.19156586908758663,0.1997,58.3,58.309433061956206
-cenário 5,literatura (Douglas & Baralle 2024; Murphy 2017),FUS p.Arg521Cys,0.1919120830612622,0.0959560415306311,0.0951,46.708307281994784,46.98652940731466
-cenário 5,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.2691400081281978,0.2775,,55.31457787910015
+cenário 4,literatura (Douglas & Baralle 2024; Murphy 2017),SOD1 p.Asp91Ala,0.5387262992281477,0.13468157480703694,0.1371,50.86727434356482,50.10136007988367
+cenário 4,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.1346815748070369,0.1371,,50.10136007988367
+cenário 4,exemplo do orientador (penetrance_max e Weibull fixos),SOD1 p.Asp91Ala,0.9,0.225,0.2215,46.08906359948552,46.1504397740548
+cenário 4,exemplo do orientador (penetrance_max e Weibull fixos),qualquer lócus,,0.22499999999999998,0.2215,,46.1504397740548
+cenário 5,literatura (Douglas & Baralle 2024; Murphy 2017),TARDBP p.Met337Val,0.3831317381173862,0.1915658690586931,0.1997,58.29999999999999,58.309433061956206
+cenário 5,literatura (Douglas & Baralle 2024; Murphy 2017),FUS p.Arg521Cys,0.1919120830612622,0.0959560415306311,0.0951,46.70830728605451,46.98652941121379
+cenário 5,literatura (Douglas & Baralle 2024; Murphy 2017),qualquer lócus,,0.26914000810207683,0.2775,,55.31457787910015
 cenário 5,exemplo do orientador (penetrance_max e Weibull fixos),TARDBP p.Met337Val,0.8,0.4,0.4058,52.23675086579846,52.16167880647761
 cenário 5,exemplo do orientador (penetrance_max e Weibull fixos),FUS p.Arg521Cys,0.45,0.225,0.2257,39.95440245817349,39.513347233193954
 cenário 5,exemplo do orientador (penetrance_max e Weibull fixos),qualquer lócus,,0.535,0.5355,,45.50944337092113
