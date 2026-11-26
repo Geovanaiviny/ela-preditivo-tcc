@@ -206,3 +206,39 @@ def test_amostra_multiamostra(tmp_path):
     )
     with pytest.raises(ValueError, match="amostra"):
         ingestao.ler_vcf(p, amostra="FILHO")
+
+
+def test_vcf_sem_registros_e_lido_e_anotado(tmp_path, curada, vcf_minimo):
+    """Arquivo válido só com o cabeçalho (genitor sem variante nas regiões lidas): quadro vazio com todas as colunas,
+    que segue pela anotação e pelos indicadores de qualidade sem caso especial."""
+    from ela_preditivo import anotacao
+
+    df = ingestao.ler_vcf(vcf_minimo(tmp_path / "vazio.vcf", "MAE", []))
+    assert df.empty and df.aprovado.dtype == bool and df.attrs["vcf"]["montagem"] == "GRCh38"
+    a = anotacao.anotar(df, curada)
+    assert a.empty and {"classe", "anotada", "heranca", "regra_qualificada"} <= set(a.columns)
+    ind = anotacao.indicadores_qualidade(a)
+    assert ind["registros"] == 0 and ind["aprovados"] == 0 and ind["n_risco"] == 0 and ind["montagem"] == "GRCh38"
+    assert ingestao.resumo_ingestao(df)["registros"] == 0
+
+
+def test_registro_sem_dp_ou_gq_e_avisado(tmp_path, dir_cenarios):
+    """Sem DP ou GQ na coluna da amostra o limiar correspondente não tem o que avaliar: o registro segue aprovado,
+    como antes, mas a leitura avisa e o resumo conta quantos ficaram sem a métrica."""
+    linhas = [
+        "##fileformat=VCFv4.2",
+        "##reference=GRCh38",
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="x">',
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPAI",
+        "chr21\t31659783\trs121912442\tC\tT\t99\tPASS\t.\tGT\t0/1",
+    ]
+    p = tmp_path / "sem_metricas.vcf"
+    p.write_text("\n".join(linhas) + "\n")
+    with pytest.warns(UserWarning, match="sem DP ou GQ"):
+        df = ingestao.ler_vcf(p)
+    assert bool(df.aprovado.item()) and ingestao.resumo_ingestao(df)["sem_dp_ou_gq"] == 1
+    # os VCFs dos cenários trazem as duas métricas: nenhum aviso, contagem zero
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        completo = ingestao.ler_vcf(dir_cenarios / "cenario_1_pai.vcf")
+    assert ingestao.resumo_ingestao(completo)["sem_dp_ou_gq"] == 0

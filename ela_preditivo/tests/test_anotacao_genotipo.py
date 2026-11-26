@@ -98,6 +98,46 @@ def test_rs_ambiguo_nao_anota(curada):
     assert anotacao.anotar(base.assign(alt="G"), t).nome_curto.item() == "p.Arg521Gly"
 
 
+def test_rs_com_outro_alelo_nao_transfere_a_classificacao(curada):
+    """Mesmo rs, outra substituição de base no mesmo sítio (C>A no lugar de C>T): a classificação do ClinVar é do alelo
+    e não vale para este. A chave primária continua sendo coordenadas e alelos (TCC 4.2.2)."""
+    base = pd.DataFrame(
+        [
+            {
+                "amostra": "X",
+                "cromossomo": "21",
+                "posicao": 31659783,
+                "id": "rs121912442",
+                "ref": "C",
+                "alt": "A",
+                "tipo": "snv",
+                "dosagem": 1,
+                "repeticoes": float("nan"),
+                "gene": "SOD1",
+                "aprovado": True,
+            }
+        ]
+    )
+    a = anotacao.anotar(base, curada)
+    assert a.classe.item() == "nao_anotada" and not bool(a.anotada.item())
+    assert a.fonte_anotacao.item() == "rs_alelo_divergente"
+    # o alelo registrado (C>T) continua anotado pela chave de coordenadas
+    assert anotacao.anotar(base.assign(alt="T"), curada).classe.item() == "risco"
+    # entre dois indels a representação do mesmo evento pode diferir (alinhamento): aí o rs continua decidindo
+    t = pd.concat(
+        [
+            curada,
+            curada[curada.rs == "rs121912442"].assign(
+                posicao_grch38=31659790, ref="CAT", alt="C", rs="rs999", tipo="indel", nome_curto="deleção"
+            ),
+        ],
+        ignore_index=True,
+    )
+    indel = base.assign(posicao=31659791, id="rs999", ref="ATA", alt="A", tipo="indel")
+    a = anotacao.anotar(indel, t)
+    assert a.classe.item() == "risco" and a.fonte_anotacao.item() == "tabela_curada:rs"
+
+
 @pytest.mark.parametrize("n,classe", [(45, "risco"), (30, "risco"), (27, "intermediaria"), (10, "normal")])
 def test_limiar_repeticoes(n, classe, curada):
     base = pd.DataFrame(

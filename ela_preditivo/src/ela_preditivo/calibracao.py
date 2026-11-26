@@ -306,7 +306,6 @@ class Parametros:
     versao: int
     data: str
     horizonte_anos: float
-    multiplicador_homozigoto: float
     filtro_qualidade: dict
     limiar_repeticoes: dict
     sensibilidade: dict
@@ -403,7 +402,6 @@ def carregar_parametros(caminho: str | Path | None = None) -> Parametros:
         versao=int(cfg.get("versao", 1)),
         data=str(cfg.get("data", "")),
         horizonte_anos=float(cfg.get("horizonte_anos", 90)),
-        multiplicador_homozigoto=float(cfg.get("multiplicador_homozigoto", 1.0)),
         filtro_qualidade=cfg.get("filtro_qualidade", {}),
         limiar_repeticoes=cfg.get("limiar_repeticoes_c9orf72", {"patogenico": 30, "intermediario": 24}),
         sensibilidade=cfg.get("sensibilidade", {}),

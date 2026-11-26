@@ -253,3 +253,41 @@ def test_os_numeros_do_artefato_nao_mudaram_com_a_nova_modelagem(tmp_path, dir_c
     assert set(r["resumo"].p_portador_exato) == {0.5}
     assert r["combinado"]["p_portador_qualquer_exato"] == pytest.approx(0.75)
     assert r["combinado"]["p_manifesta_qualquer_exato"] == pytest.approx(0.3909, abs=1e-3)
+
+
+def test_antecipacao_ativa_no_yaml_nao_entra_nas_estimativas_e_o_relatorio_o_diz(tmp_path, dir_cenarios):
+    """O parâmetro de antecipação é registrado, não aplicado: com `ativo: true` as idades de início são as mesmas, e
+    nem o relatório nem a Tabela 13 afirmam um deslocamento que o cálculo não fez."""
+    import yaml
+
+    from ela_preditivo import pipeline
+    from ela_preditivo.calibracao import CAMINHO_PADRAO
+
+    cfg = yaml.safe_load(CAMINHO_PADRAO.read_text(encoding="utf-8"))
+    cfg["genes"]["C9orf72"]["antecipacao"]["ativo"] = True
+    ativo = tmp_path / "antecipacao_ativa.yaml"
+    ativo.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+
+    def executar(nome, config):
+        return pipeline.executar(
+            dir_cenarios / "cenario_2_mae.vcf",
+            dir_cenarios / "cenario_2_pai.vcf",
+            tmp_path / nome,
+            sexo="F",
+            n=1_000,
+            motor="numpy",
+            laudo_c9orf72={"mae": 45},
+            base_clinvar=False,
+            figuras=False,
+            config=config,
+        )
+
+    padrao, com = executar("padrao", None), executar("ativa", ativo)
+    assert com["resumo"].idade_mediana_exata.iloc[0] == padrao["resumo"].idade_mediana_exata.iloc[0]
+    assert com["resumo"].idade_mediana_mc.iloc[0] == padrao["resumo"].idade_mediana_mc.iloc[0]
+    texto = (tmp_path / "ativa" / "relatorio.md").read_text(encoding="utf-8")
+    assert "o deslocamento não é aplicado às estimativas" in texto and "é adiantada" not in texto
+    linha = R.relatorio_limitacoes(carregar_parametros(ativo), {"mae": 45}).set_index("aspecto").loc["antecipação"]
+    assert "sem efeito nas estimativas" in linha.situacao and "não aplicam o deslocamento" in linha.o_que_o_artefato_faz
+    desligada = R.relatorio_limitacoes(carregar_parametros(), {"mae": 45}).set_index("aspecto").loc["antecipação"]
+    assert "DESLIGADO" in desligada.situacao and "não aplicam o deslocamento" in desligada.o_que_o_artefato_faz

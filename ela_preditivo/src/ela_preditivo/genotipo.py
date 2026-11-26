@@ -109,6 +109,13 @@ def _sem_genotipo(df: pd.DataFrame) -> pd.Series:
     return sem.fillna(False).astype(bool)
 
 
+def _reprovado_com_alelo(df: pd.DataFrame) -> pd.Series:
+    """Registros reprovados no filtro de qualidade (FILTER, DP ou GQ) cujo genótipo traz o alelo alternativo. A chamada
+    não é confiável: não confirma a variante, mas também não autoriza tratá-la como ausente."""
+    dose = pd.to_numeric(df["dosagem"], errors="coerce").fillna(0)
+    return (~df["aprovado"].astype(bool)) & ~_sem_genotipo(df) & (dose > 0)
+
+
 def _nota_regra(v) -> str:
     """Rastro da regra qualificada para classificação conflitante (TCC 4.2.2) na observação do lócus, quando foi
     ela que levou a variante à classe `risco`. Em qualquer outro caso, observação vazia."""
@@ -131,7 +138,9 @@ def vetor_dosagem(
 
     Sítio de risco com genótipo não determinado (GT ausente ou './.') em qualquer genitor: o lócus inteiro é descartado do
     cálculo (TCC 4.3) — nunca vale como dosagem 0 — e permanece na tabela com `descartado = True`, a dosagem desconhecida
-    vazia e o motivo em `observacao`; `monte_carlo.loci_de_vetor` ignora essas linhas.
+    vazia e o motivo em `observacao`; `monte_carlo.loci_de_vetor` ignora essas linhas. O mesmo vale para a variante de
+    risco cuja chamada traz o alelo alternativo (0/1 ou 1/1) e foi reprovada no filtro de qualidade: o filtro retira o
+    registro, mas a chamada reprovada não prova a ausência da variante. Chamada 0/0 reprovada segue como antes.
 
     `laudo_c9orf72`: {"mae": <repetições>, "pai": <repetições>} vindo do laudo laboratorial (TCC 4.2.1); cada valor
     pode ser um inteiro (maior alelo) ou um par de inteiros. Genitor ausente do dicionário = sem laudo. O laudo prevalece
@@ -202,40 +211,50 @@ def vetor_dosagem(
                     stacklevel=2,
                 )
     # TCC 4.3: sítio com genótipo não determinado em qualquer genitor → o lócus inteiro é descartado do cálculo e fica
-    # registrado (dosagem desconhecida vazia, `descartado = True`, motivo em `observacao`); nunca vale como dosagem 0
+    # registrado (dosagem desconhecida vazia, `descartado = True`, motivo em `observacao`); nunca vale como dosagem 0.
+    # A chamada de variante de risco com o alelo alternativo reprovada no filtro de qualidade recebe o mesmo tratamento.
     rotulo_lado = {"mae": "mãe", "pai": "pai"}
     for lado, df_lado in (("mae", anotadas_mae), ("pai", anotadas_pai)):
-        sel = df_lado[_sem_genotipo(df_lado) & (df_lado.classe == "risco") & df_lado.gene.notna()]
-        for _, v in sel.iterrows():
-            k = _chave(v)
-            if k == CHAVE_EXPANSAO and lado in laudo:  # a expansão desse genitor é determinada pelo laudo (D16)
-                continue
-            d = loci.get(k)
-            if d is None:
-                d = loci[k] = {
-                    "gene": v.gene,
-                    "variante": v.nome_curto or k,
-                    "rs": v.rs_tabela or v.id,
-                    "tipo": v.tipo,
-                    "heranca": v.heranca if isinstance(v.heranca, str) else parametros.genes[v.gene].heranca,
-                    "dosagem_mae": 0,
-                    "dosagem_pai": 0,
-                    "repeticoes_mae": None,
-                    "repeticoes_pai": None,
-                    "estrelas": int(v.estrelas) if pd.notna(v.estrelas) else 0,
-                    "clnsig": v.clnsig,
-                    "fonte": "vcf",
-                    "observacao": "",
-                }
-            d[f"dosagem_{lado}"] = None
-            lados = d.setdefault("lados_indeterminados", [])
-            if rotulo_lado[lado] not in lados:
-                lados.append(rotulo_lado[lado])
+        de_risco = (df_lado.classe == "risco") & df_lado.gene.notna()
+        for motivo, mascara in (
+            ("lados_indeterminados", _sem_genotipo(df_lado)),
+            ("lados_reprovados", _reprovado_com_alelo(df_lado)),
+        ):
+            for _, v in df_lado[mascara & de_risco].iterrows():
+                k = _chave(v)
+                if k == CHAVE_EXPANSAO and lado in laudo:  # a expansão desse genitor é determinada pelo laudo (D16)
+                    continue
+                d = loci.get(k)
+                if d is None:
+                    d = loci[k] = {
+                        "gene": v.gene,
+                        "variante": v.nome_curto or k,
+                        "rs": v.rs_tabela or v.id,
+                        "tipo": v.tipo,
+                        "heranca": v.heranca if isinstance(v.heranca, str) else parametros.genes[v.gene].heranca,
+                        "dosagem_mae": 0,
+                        "dosagem_pai": 0,
+                        "repeticoes_mae": None,
+                        "repeticoes_pai": None,
+                        "estrelas": int(v.estrelas) if pd.notna(v.estrelas) else 0,
+                        "clnsig": v.clnsig,
+                        "fonte": "vcf",
+                        "observacao": "",
+                    }
+                d[f"dosagem_{lado}"] = None
+                lados = d.setdefault(motivo, [])
+                if rotulo_lado[lado] not in lados:
+                    lados.append(rotulo_lado[lado])
     for d in loci.values():
-        lados = d.pop("lados_indeterminados", None)
-        d["descartado"] = bool(lados)
-        if lados:
-            msg = f"genótipo não determinado no VCF ({' e '.join(lados)}); lócus descartado do cálculo, sem atribuir dosagem 0 (TCC 4.3)"
+        indeterminados, reprovados = d.pop("lados_indeterminados", None), d.pop("lados_reprovados", None)
+        d["descartado"] = bool(indeterminados or reprovados)
+        motivos = []
+        if indeterminados:
+            motivos.append(f"genótipo não determinado no VCF ({' e '.join(indeterminados)})")
+        if reprovados:
+            motivos.append(f"chamada com o alelo de risco reprovada no filtro de qualidade ({' e '.join(reprovados)})")
+        if motivos:
+            msg = " e ".join(motivos) + "; lócus descartado do cálculo, sem atribuir dosagem 0 (TCC 4.3)"
             d["observacao"] = (d["observacao"] + "; " if d["observacao"] else "") + msg
             warnings.warn(f"{d['gene']} {d['variante']}: {msg}", stacklevel=2)
     # dosagem 0 em ambos (ex.: variante de risco registrada como 0/0 nos dois) não é lócus informativo

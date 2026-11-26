@@ -112,3 +112,64 @@ def test_os_dois_modos_declarados_ficam_pendentes_ate_a_tabela_curada():
     # não decide sozinho qual modo vale: fica conflitante e marcado como pendente
     assert linha.classe == "conflitante" and not linha.regra_qualificada
     assert str(linha.nota_regra).startswith(anotacao.MARCA_PENDENTE)
+
+
+def test_config_alternativo_controla_a_regra_no_pipeline(tmp_path, dir_cenarios):
+    """A regra vem do mesmo YAML dos demais parâmetros: com `config` apontando para um arquivo em que ela está desligada
+    (ou mais exigente), a conflitante deixa de sustentar risco e o relatório declara o critério que valeu."""
+    import yaml
+
+    from ela_preditivo import pipeline
+    from ela_preditivo.calibracao import CAMINHO_PADRAO
+
+    base = tmp_path / "base.csv"  # só a SOD1 p.Asp91Ala, conflitante, com a abertura e o fenótipo do ClinVar
+    pd.DataFrame(
+        [
+            {
+                "#AlleleID": "17",
+                "Name": "NM_000454.5(SOD1):c.272A>C (p.Asp91Ala)",
+                "GeneSymbol": "SOD1",
+                "ClinicalSignificance": "Conflicting classifications of pathogenicity",
+                "RS# (dbSNP)": "80265967",
+                "PhenotypeList": FENOTIPO_D91A,
+                "Assembly": "GRCh38",
+                "Chromosome": "21",
+                "ReviewStatus": "criteria provided, conflicting classifications",
+                "NumberSubmitters": "20",
+                "VariationID": "13894",
+                "PositionVCF": "31667290",
+                "ReferenceAlleleVCF": "A",
+                "AlternateAlleleVCF": "C",
+                "ClassificacaoConflitante": CONFLITO_D91A,
+            }
+        ]
+    ).to_csv(base, index=False)
+    padrao = yaml.safe_load(CAMINHO_PADRAO.read_text(encoding="utf-8"))
+
+    def executar(nome, regra=None):
+        config = None
+        if regra is not None:
+            config = tmp_path / f"{nome}.yaml"
+            config.write_text(
+                yaml.safe_dump({**padrao, "regra_conflitante": regra}, allow_unicode=True), encoding="utf-8"
+            )
+        r = pipeline.executar(
+            dir_cenarios / "cenario_4_mae.vcf",
+            dir_cenarios / "cenario_4_pai.vcf",
+            tmp_path / nome,
+            n=300,
+            motor="numpy",
+            figuras=False,
+            base_clinvar=base,
+            config=config,
+        )
+        return r, (tmp_path / nome / "relatorio.md").read_text(encoding="utf-8")
+
+    r, texto = executar("padrao")
+    assert r["res"] is not None and r["resumo"].p_portador_exato.iloc[0] == pytest.approx(0.25)
+    assert "pela regra qualificada: mais da metade das classificações" in texto
+    r, texto = executar("desligada", {})
+    assert r["res"] is None and "pela regra qualificada" not in texto
+    r, texto = executar("exigente", {"maioria_minima": 0.8, "estrita": True, "exigir_heranca_declarada": True})
+    assert r["res"] is None  # 70 % não passa de 80 %
+    assert "pela regra qualificada: mais de 80% das classificações" in texto

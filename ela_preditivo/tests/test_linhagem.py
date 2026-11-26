@@ -311,3 +311,91 @@ def test_pipeline_sem_familiares_nao_ganha_tabelas_de_linhagem(tmp_path, dir_cen
     assert not any("linhagem" in n for n in nomes)
     assert r["fontes_linhagem"] is None
     assert r["resumo"].p_portador_exato.iloc[0] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# Laudo do C9orf72 em linhagem reconstruída
+# ---------------------------------------------------------------------------
+def test_laudo_de_avo_e_avo_nao_depende_da_ordem_dos_arquivos(anotados, parametros, curada):
+    """Avó com laudo normal e avô com laudo expandido: τ = (0 + 1)/4, venha o arquivo de quem vier primeiro."""
+    avo_normal = L.Familiar("avo_materna", anotados["c1_mae"], laudo_c9orf72=2)
+    avo_expandido = L.Familiar("avo_materno", anotados["c1_mae"], laudo_c9orf72=45)
+    pai = L.Familiar("pai", anotados["c1_mae"])
+    for familiares in ([avo_normal, avo_expandido, pai], [avo_expandido, avo_normal, pai]):
+        v, _ = _vetor(familiares, parametros, curada)
+        expansao = v[v.tipo == "repeticao"]
+        assert len(expansao) == 1
+        assert expansao.tau_mae.item() == pytest.approx(0.25) and expansao.tau_pai.item() == 0.0
+        assert expansao.p_portador_exato.item() == pytest.approx(0.25)
+
+
+def test_laudo_de_parente_fora_do_calculo_e_avisado(anotados, parametros, curada):
+    """Mãe com VCF e sem laudo, avó com laudo: a regra de prioridade deixa a avó de fora, e o VCF da mãe não diz nada
+    sobre a expansão. O C9orf72 dessa linhagem não é avaliado, e o aviso diz isso com todas as letras."""
+    familiares = [
+        L.Familiar("mae", anotados["c1_mae"]),
+        L.Familiar("avo_materna", anotados["c1_mae"], laudo_c9orf72=45),
+        L.Familiar("pai", anotados["c1_mae"]),
+    ]
+    v, fontes = _vetor(familiares, parametros, curada)
+    assert v.empty  # a regra de prioridade não mudou: nenhum lócus vem do laudo da avó
+    msgs = L.avisos(fontes, familiares)
+    aviso = [m for m in msgs if "não foi usado" in m]
+    assert len(aviso) == 1 and "avó materna" in aviso[0] and "não foi avaliado" in aviso[0]
+    assert "informe o laudo de repetições de mãe" in aviso[0]
+    # com o laudo da própria mãe não há o que avisar
+    familiares[0] = L.Familiar("mae", anotados["c1_mae"], laudo_c9orf72=45)
+    v, fontes = _vetor(familiares, parametros, curada)
+    assert len(v) == 1 and not any("não foi usado" in m for m in L.avisos(fontes, familiares))
+
+
+def test_relatorio_da_linhagem_reconstruida_fala_do_parente_e_de_tau(tmp_path, dir_cenarios):
+    """Avó materna com laudo de 45 repetições + pai: o número já era 25 %; o relatório passa a dizer de quem são os
+    alelos e por onde vem a transmissão, sem a tabela alelo a alelo do casal, que supõe o genótipo do genitor."""
+    import json
+
+    import pandas as pd
+
+    from ela_preditivo import pipeline
+
+    r = pipeline.executar(
+        None,
+        None,
+        tmp_path / "avo",
+        sexo="F",
+        n=1_000,
+        motor="numpy",
+        base_clinvar=False,
+        figuras=False,
+        familiares=[
+            {"parentesco": "avo_materna", "vcf": dir_cenarios / "cenario_2_mae.vcf", "laudo_c9orf72": 45},
+            {"parentesco": "pai", "vcf": dir_cenarios / "cenario_2_pai.vcf"},
+        ],
+    )
+    assert r["resumo"].p_portador_exato.iloc[0] == pytest.approx(0.25)
+    nomes = {t["nome"] for t in r["tabelas"]}
+    assert "tabela_11_alelos_c9orf72" in nomes and "tabela_13_limitacoes_c9orf72" in nomes
+    assert "tabela_12_transmissao_c9orf72" not in nomes
+    t11 = pd.read_csv(tmp_path / "avo" / "tabelas" / "tabela_11_alelos_c9orf72.csv")
+    assert set(t11.parente) == {"avó materna"} and t11.repeticoes.max() == 45 and bool(t11.conta_como_risco.any())
+    texto = (tmp_path / "avo" / "relatorio.md").read_text(encoding="utf-8")
+    assert "τ = 0.25 pela linhagem materna (avó materna) e 0 pela paterna (pai)" in texto
+    assert "dosagens mãe/pai" not in texto and "- Mãe:" not in texto
+    assert "- Linhagem materna (avó materna):" in texto and "- Linhagem paterna (pai):" in texto
+    assert "laudo do C9orf72: avó materna: 45 repetições" in texto
+    assert "Alelos do laudo — avó materna: 45 repetições" in texto
+    meta = json.loads((tmp_path / "avo" / "metadados.json").read_text(encoding="utf-8"))
+    assert meta["laudo_c9orf72"] == {"avo_materna": 45}
+    # linhagem sem nenhum arquivo: o relatório diz isso, em vez de repetir a qualidade de outro arquivo
+    r = pipeline.executar(
+        None,
+        None,
+        tmp_path / "so_pai",
+        n=500,
+        motor="numpy",
+        base_clinvar=False,
+        figuras=False,
+        familiares=[{"parentesco": "pai", "vcf": dir_cenarios / "cenario_1_pai.vcf"}],
+    )
+    texto = (tmp_path / "so_pai" / "relatorio.md").read_text(encoding="utf-8")
+    assert "- Linhagem materna (sem informação): nenhum arquivo enviado." in texto

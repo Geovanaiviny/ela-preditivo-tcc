@@ -20,7 +20,8 @@ Isso permite:
 
 - enumerar exatamente a distribuição dos genótipos do descendente em número de repetições, não só em dosagem;
 - acompanhar os **alelos intermediários** (24–29), que a dosagem descarta, e informá-los no relatório;
-- aplicar, quando a autora ativar, o deslocamento de **antecipação** na idade de início do descendente.
+- registrar o parâmetro de **antecipação** com a sua fonte e calcular, em separado, o efeito que ele teria na idade
+  de início (`efeito_antecipacao`). As estimativas do pipeline **não** aplicam esse deslocamento.
 
 **Equivalência verificada**: para um lócus bialélico com herança dominante, a probabilidade de o descendente
 ser portador de pelo menos um alelo expandido calculada alelo a alelo é idêntica à fórmula de dosagem
@@ -273,13 +274,14 @@ def parametros_antecipacao(parametros: Parametros) -> dict:
 
     ```yaml
     antecipacao:
-      ativo: false                 # desligada por padrão: nada muda sem decisão da autora
+      ativo: false                 # só muda como o relatório descreve o parâmetro
       anos_por_geracao: 5.4
       citacao: "VAN MOSSEVELDE et al., 2017 ..."
       confirmar: true
     ```
 
-    Devolve sempre um dicionário; `ativo: false` ou bloco ausente ⇒ deslocamento 0.
+    Devolve sempre um dicionário; `ativo: false` ou bloco ausente ⇒ deslocamento 0. O deslocamento devolvido aqui é
+    usado por `distribuicao_com_antecipacao` e `efeito_antecipacao`; `pipeline.executar` não o aplica às estimativas.
     """
     bloco = dict((parametros.genes[GENE].extras or {}).get("antecipacao") or {})
     ativo = bool(bloco.get("ativo", False))
@@ -297,7 +299,8 @@ def parametros_antecipacao(parametros: Parametros) -> dict:
 def distribuicao_com_antecipacao(parametros: Parametros, sexo: str | None = None):
     """G(t) do C9orf72 com o deslocamento de antecipação aplicado, se e só se ele estiver ativo no YAML.
 
-    Com `ativo: false` devolve exatamente a mesma distribuição de hoje — a função é segura de chamar.
+    Com `ativo: false` devolve exatamente a mesma distribuição de hoje — a função é segura de chamar. Serve à
+    comparação de `efeito_antecipacao`; as camadas de simulação, sobrevivência e validação não a usam.
     """
     base = parametros.genes[GENE].distribuicao_sexo(sexo)
     a = parametros_antecipacao(parametros)
@@ -332,17 +335,24 @@ def efeito_antecipacao(parametros: Parametros, sexo: str | None = None) -> pd.Da
 # ---------------------------------------------------------------------------
 # Relatórios de diagnóstico
 # ---------------------------------------------------------------------------
-def tabela_alelos(laudo: dict | None, parametros: Parametros, tabela: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Uma linha por alelo de cada genitor, com contagem, classe e o limiar que a determinou."""
+def tabela_alelos(
+    laudo: dict | None, parametros: Parametros, tabela: pd.DataFrame | None = None, parentes=None
+) -> pd.DataFrame:
+    """Uma linha por alelo de cada genitor, com contagem, classe e o limiar que a determinou.
+
+    `parentes`: [(chave no laudo, rótulo), ...] quando o laudo é de avô, avó, tio ou tia (linhagem reconstruída); a
+    tabela passa a ser listada por parente, na coluna `parente`. Sem ele, mãe e pai, na coluna `genitor`.
+    """
     pat, inter = limiares(parametros, tabela)
     linhas = []
-    for lado, rotulo in (("mae", "mãe"), ("pai", "pai")):
+    coluna = "parente" if parentes else "genitor"
+    for lado, rotulo in parentes or (("mae", "mãe"), ("pai", "pai")):
         valor = (laudo or {}).get(lado)
         alelos = alelos_do_laudo(valor, parametros, tabela)
         for i, a in enumerate(alelos, start=1):
             linhas.append(
                 {
-                    "genitor": rotulo,
+                    coluna: rotulo,
                     "alelo": i,
                     "repeticoes": a.repeticoes,
                     "classe": ROTULO_CLASSE["nao_dimensionado" if a.repeticoes is None else a.classe],
@@ -406,7 +416,8 @@ def relatorio_limitacoes(parametros: Parametros, laudo: dict | None = None) -> p
             {
                 "aspecto": "antecipação",
                 "situacao": (
-                    f"parâmetro disponível e ATIVO ({a['anos_por_geracao']:.1f} ano(s) por geração)"
+                    f"parâmetro marcado como ATIVO no YAML ({a['anos_por_geracao']:.1f} ano(s) por geração), "
+                    "sem efeito nas estimativas"
                     if a["ativo"]
                     else (
                         f"parâmetro disponível e DESLIGADO ({a['anos_por_geracao']:.1f} ano(s) por geração no YAML)"
@@ -415,7 +426,8 @@ def relatorio_limitacoes(parametros: Parametros, laudo: dict | None = None) -> p
                     )
                 ),
                 "o_que_o_artefato_faz": (
-                    "quando ativo, desloca G(t) do C9orf72 para idades menores; desligado, nada muda"
+                    "registra o parâmetro com a fonte; as estimativas de idade de início não aplicam o deslocamento, "
+                    "com o parâmetro ativo ou desligado"
                 ),
                 "limitacao": (
                     "a evidência clínica é de uma coorte (VAN MOSSEVELDE et al., 2017) e os próprios autores "

@@ -36,22 +36,50 @@ def _n(x) -> str:
     return f"{int(x):,}".replace(",", ".")
 
 
+def _pct0(x) -> str:
+    """Proporção em percentual sem casas; "—" quando não há denominador (arquivo sem registros, nada aprovado)."""
+    return "—" if x is None or not np.isfinite(x) else f"{x:.0%}"
+
+
+def _faixa_idade(p10, p90) -> str:
+    """Percentis 10 e 90 da idade de início simulada; sem manifestação simulada não há de onde tirá-los."""
+    return f"{p10:.0f}–{p90:.0f}" if np.isfinite(p10) and np.isfinite(p90) else "sem manifestação simulada"
+
+
 def _texto_qualidade(ind: dict) -> str:
     est = ", ".join(f"{k}★: {v}" for k, v in ind["por_estrelas"].items()) or "—"
     return (
         f"montagem {ind['montagem']} ({'coerente' if ind['montagem_coerente'] else 'NÃO conferida'}); "
-        f"{ind['aprovados']}/{ind['registros']} registros aprovados ({ind['taxa_aprovacao']:.0%}); "
-        f"{ind['anotadas']} aprovados encontrados na base de anotação ({ind['taxa_anotacao']:.0%}; estado de revisão {est}); "
-        f"classes {ind['por_classe']}; significado incerto: {ind['n_vus']} ({ind['proporcao_vus']:.0%} das anotadas); "
-        f"classificação conflitante: {ind['n_conflitante']} ({ind['proporcao_conflitante']:.0%}); "
+        f"{ind['aprovados']}/{ind['registros']} registros aprovados ({_pct0(ind['taxa_aprovacao'])}); "
+        f"{ind['anotadas']} aprovados encontrados na base de anotação ({_pct0(ind['taxa_anotacao'])}; estado de revisão {est}); "
+        f"classes {ind['por_classe']}; significado incerto: {ind['n_vus']} ({_pct0(ind['proporcao_vus'])} das anotadas); "
+        f"classificação conflitante: {ind['n_conflitante']} ({_pct0(ind['proporcao_conflitante'])}); "
         f"risco com frequência > 1%: {ind['risco_com_frequencia_acima_1pct']}"
     )
 
 
-def _laudo_txt(laudo: dict | None) -> str:
+def _laudo_txt(laudo: dict | None, rotulos: dict | None = None) -> str:
     if not laudo:
         return "não informado"
-    return "; ".join(f"{lado}: {v} repetições" for lado, v in laudo.items())
+    return "; ".join(f"{(rotulos or {}).get(lado, lado)}: {v} repetições" for lado, v in laudo.items())
+
+
+def _texto_regra(regra: dict | None) -> str:
+    """Declaração da regra qualificada para classificação conflitante (TCC 4.2.2) com os critérios em vigor na execução;
+    vazio quando a regra está desligada."""
+    if not regra:
+        return ""
+    minimo, estrita = float(regra.get("maioria_minima", 0.5)), bool(regra.get("estrita", True))
+    criterio = (
+        "mais da metade" if (minimo == 0.5 and estrita) else f"{'mais de' if estrita else 'pelo menos'} {minimo:.0%}"
+    )
+    heranca = (
+        " e o fenótipo de ELA declara o modo de herança" if bool(regra.get("exigir_heranca_declarada", True)) else ""
+    )
+    return (
+        f" Classificação conflitante só sustenta risco pela regra qualificada: {criterio} das classificações"
+        f" contadas na abertura do conflito é patogênica ou provavelmente patogênica{heranca}."
+    )
 
 
 # Saídas que cada função grava em `saida`. São apagadas no início da execução para que a pasta reflita uma única
@@ -119,13 +147,19 @@ def executar(
     """
     t_ini = time.perf_counter()
     saida = Path(saida)
+    par = carregar_parametros(config)
+    horizonte = float(horizonte or par.horizonte_anos)
+    if idade_atual is not None and not (0 <= float(idade_atual) <= horizonte):
+        raise ValueError(
+            f"idade atual sem sintomas fora da faixa do modelo: {float(idade_atual):g} anos (aceito: de 0 a {horizonte:g})"
+        )
     removidos = _limpar_saida(saida, ARTEFATOS_EXECUCAO)
     (saida / "tabelas").mkdir(parents=True, exist_ok=True)
     (saida / "figuras").mkdir(exist_ok=True)
-    par = carregar_parametros(config)
-    horizonte = float(horizonte or par.horizonte_anos)
     regioes = ingestao.carregar_regioes()
-    tabela = anotacao.tabela_anotacao(base_real=base_clinvar, curada=tabela_variantes)
+    # a regra qualificada para classificação conflitante vem do mesmo YAML dos demais parâmetros (`config`)
+    regra = anotacao.regra_conflitante_padrao(config)
+    tabela = anotacao.tabela_anotacao(base_real=base_clinvar, curada=tabela_variantes, regra=regra)
     fontes = tabela.attrs.get("fontes", {})
     laudo = {k: v for k, v in (laudo_c9orf72 or {}).items() if v is not None}
 
@@ -152,6 +186,8 @@ def executar(
         quadros = _lin.quadros_por_linhagem(fontes_linhagem, familiares_lidos)
         mae, pai = quadros["mae"], quadros["pai"]
         avisos_linhagem = _lin.avisos(fontes_linhagem, familiares_lidos)
+        # laudo efetivamente informado, por parente (o que veio em `laudo_c9orf72` e o que veio em cada item)
+        laudo = {f.parentesco: f.laudo_c9orf72 for f in familiares_lidos if f.laudo_c9orf72 is not None}
         perfil = genotipo.perfil_variantes(mae, pai)
         ing = {"mae": ingestao.resumo_ingestao(mae), "pai": ingestao.resumo_ingestao(pai)}
         ind = {"mae": anotacao.indicadores_qualidade(mae), "pai": anotacao.indicadores_qualidade(pai)}
@@ -170,12 +206,30 @@ def executar(
         ing = {"mae": ingestao.resumo_ingestao(mae), "pai": ingestao.resumo_ingestao(pai)}
         ind = {"mae": anotacao.indicadores_qualidade(mae), "pai": anotacao.indicadores_qualidade(pai)}
         vetor = genotipo.vetor_dosagem(mae, pai, par, laudo_c9orf72=laudo, tabela=tabela)
+    # rótulo de cada lado nos textos: o genitor no caminho clássico; com `familiares`, a linhagem e quem a sustenta
+    if fontes_linhagem is None:
+        rot_lado = {"mae": "mãe", "pai": "pai"}
+        sem_arquivo = {"mae": False, "pai": False}
+        linhagem_de_parente = False
+    else:
+        rot_lado = {
+            "mae": f"linhagem materna ({fontes_linhagem['materna'].rotulo})",
+            "pai": f"linhagem paterna ({fontes_linhagem['paterna'].rotulo})",
+        }
+        sem_arquivo = {"mae": not fontes_linhagem["materna"].tem_dados, "pai": not fontes_linhagem["paterna"].tem_dados}
+        linhagem_de_parente = any(f.tem_dados and not f.fontes[0].e_genitor for f in fontes_linhagem.values())
+    nota_linhagem = (
+        "Linhagem reconstruída a partir de parente: nessa linhagem a coluna de dosagem refere-se aos parentes que a "
+        "sustentam, não ao genitor, e a transmissão usa a probabilidade τ da Tabela 14."
+        if linhagem_de_parente
+        else ""
+    )
     descartados, uteis = vetor[vetor.descartado], vetor[~vetor.descartado]
     nota_descarte = (
         ""
         if descartados.empty
-        else " Lóci de risco descartados por genótipo não determinado num dos genitores (TCC 4.3; não entram no "
-        "cálculo nem valem como dosagem 0): "
+        else " Lóci de risco descartados por genótipo não determinado ou por chamada reprovada no filtro de qualidade "
+        "num dos genitores (TCC 4.3; não entram no cálculo nem valem como dosagem 0): "
         + "; ".join(f"{r.gene} {r.variante} — {r.observacao}" for r in descartados.itertuples())
         + "."
     )
@@ -188,13 +242,7 @@ def executar(
     )
     # Declaração da regra qualificada na seção de qualidade: o leitor do relatório precisa saber que existe uma
     # exceção à regra binária da 4.2.2 mesmo nas execuções em que ela não aceitou nenhuma variante.
-    txt_regra = (
-        " Classificação conflitante só sustenta risco pela regra qualificada: mais da metade das classificações"
-        " contadas na abertura do conflito é patogênica ou provavelmente patogênica e o fenótipo de ELA declara o"
-        " modo de herança."
-        if anotacao.regra_conflitante_padrao()
-        else ""
-    )
+    txt_regra = _texto_regra(regra)
     nota_regra = (
         ""
         if _pela_regra.empty
@@ -203,14 +251,27 @@ def executar(
         + "."
     )
     _anot.to_csv(saida / "variantes_ingeridas_anotadas.csv", index=False)
+
+    def _qualidade_do_lado(lado: str) -> str:
+        rot = rot_lado[lado][0].upper() + rot_lado[lado][1:]
+        if sem_arquivo[lado]:
+            return f"- {rot}: nenhum arquivo enviado."
+        sem_metrica = ing[lado].get("sem_dp_ou_gq") or 0
+        extra = (
+            f"; {sem_metrica} registro(s) sem DP ou GQ no VCF, não avaliado(s) pelo limiar correspondente do filtro"
+            if sem_metrica
+            else ""
+        )
+        return f"- {rot}: {_texto_qualidade(ind[lado])}{extra}."
+
     tabelas = [
         relatorio.salvar_tabela(
             perfil,
             saida / "tabelas",
             "tabela_01_variantes_anotadas",
             "Tabela 1 — Variantes aprovadas no filtro de qualidade e sua anotação, por genitor",
-            f"Registros lidos/aprovados: mãe {ing['mae']['registros']}/{ing['mae']['aprovados']}, pai {ing['pai']['registros']}/{ing['pai']['aprovados']}. "
-            f"Reprovações: mãe {ing['mae']['por_motivo']}, pai {ing['pai']['por_motivo']}. Base de anotação: {fontes.get('base_real') or 'tabela curada'}"
+            f"Registros lidos/aprovados: {rot_lado['mae']} {ing['mae']['registros']}/{ing['mae']['aprovados']}, {rot_lado['pai']} {ing['pai']['registros']}/{ing['pai']['aprovados']}. "
+            f"Reprovações: {rot_lado['mae']} {ing['mae']['por_motivo']}, {rot_lado['pai']} {ing['pai']['por_motivo']}. Base de anotação: {fontes.get('base_real') or 'tabela curada'}"
             f"{' (' + str(fontes.get('n_real')) + ' variantes do ClinVar + ' + str(fontes.get('n_curada_extra')) + ' da tabela curada)' if fontes.get('base_real') else ''}.",
         )
     ]
@@ -223,12 +284,12 @@ def executar(
                 if familiares_lidos
                 else f"VCF materno: `{Path(vcf_mae).name}` (amostra {ing['mae']['amostra']}); VCF paterno: `{Path(vcf_pai).name}` (amostra {ing['pai']['amostra']}); "
             )
-            + f"laudo do C9orf72: {_laudo_txt(laudo)}; sexo do descendente: {sexo or 'não informado'}; "
+            + f"laudo do C9orf72: {_laudo_txt(laudo, {f.parentesco: f.rotulo for f in familiares_lidos})}; sexo do descendente: {sexo or 'não informado'}; "
             + f"idade atual sem sintomas: {idade_atual if idade_atual is not None else 'não informada'}; motor: {motor}; N = {_n(n)}; seed = {seed}; horizonte = {horizonte:.0f} anos.",
         ),
         (
             "Qualidade dos dados (TCC 4.2.3)",
-            f"- Mãe: {_texto_qualidade(ind['mae'])}.\n- Pai: {_texto_qualidade(ind['pai'])}.\n"
+            f"{_qualidade_do_lado('mae')}\n{_qualidade_do_lado('pai')}\n"
             f"- Base de anotação: {fontes.get('base_real') or 'apenas a tabela curada'}; "
             f"regra de classe: só Pathogenic/Likely pathogenic sustentam risco; significado incerto e classificações conflitantes não (TCC 4.2.2)."
             + txt_regra,
@@ -264,6 +325,7 @@ def executar(
                 "tabela_01b_vetor_dosagem",
                 "Tabela 1b — Vetor genotípico parental: dosagem alélica (0/1/2) por lócus de risco e P(portador) exata; "
                 "lócus com genótipo não determinado num genitor fica marcado como descartado e não entra no cálculo (TCC 4.3)",
+                nota_linhagem,
             )
         )
     # Linhagens reconstruídas a partir de parentes (módulo linhagem.py). Aditivo: só aparece quando o chamador
@@ -314,35 +376,55 @@ def executar(
     if laudo:
         from . import repeticoes as _rep
 
-        _alelos_m = _rep.alelos_do_laudo(laudo.get("mae"), par, tabela)
-        _alelos_p = _rep.alelos_do_laudo(laudo.get("pai"), par, tabela)
-        _tab_alelos = _rep.tabela_alelos(laudo, par, tabela)
-        _eq = _rep.teste_equivalencia_com_dosagem(_alelos_m, _alelos_p)
+        # Laudo vindo de avô, avó, tio ou tia que sustenta a linhagem: os alelos do genitor não foram observados, então
+        # a tabela de alelos é listada por parente e a transmissão alelo a alelo do casal (Tabela 12) não se aplica.
+        _laudo_de_parente = fontes_linhagem is not None and any(
+            f.tem_dados and not f.fontes[0].e_genitor and any(x.laudo_c9orf72 is not None for x in f.fontes)
+            for f in fontes_linhagem.values()
+        )
+        if _laudo_de_parente:
+            _tab_alelos = _rep.tabela_alelos(
+                laudo,
+                par,
+                tabela,
+                parentes=[(f.parentesco, f.rotulo) for f in familiares_lidos if f.parentesco in laudo],
+            )
+            _txt_alelos = "; ".join(
+                f"{f.rotulo}: " + " e ".join(str(a) for a in _rep.alelos_do_laudo(laudo[f.parentesco], par, tabela))
+                for f in familiares_lidos
+                if f.parentesco in laudo
+            )
+        else:
+            _alelos_m = _rep.alelos_do_laudo(laudo.get("mae"), par, tabela)
+            _alelos_p = _rep.alelos_do_laudo(laudo.get("pai"), par, tabela)
+            _tab_alelos = _rep.tabela_alelos(laudo, par, tabela)
+            _eq = _rep.teste_equivalencia_com_dosagem(_alelos_m, _alelos_p)
         tabelas.append(
             relatorio.salvar_tabela(
                 _tab_alelos,
                 saida / "tabelas",
                 "tabela_11_alelos_c9orf72",
-                "Tabela 11 — Alelos GGGGCC do C9orf72 informados no laudo, por genitor: número de repetições e "
-                "classe pelo limiar de expansão",
+                f"Tabela 11 — Alelos GGGGCC do C9orf72 informados no laudo, por {'parente' if _laudo_de_parente else 'genitor'}: "
+                "número de repetições e classe pelo limiar de expansão",
                 f"Limiar patogênico: {_tab_alelos.attrs['limiar_patogenico']} repetições; faixa intermediária a "
                 f"partir de {_tab_alelos.attrs['limiar_intermediario']}. Alelo não dimensionado é o segundo alelo "
                 "quando o laudo informa apenas o maior: sabe-se que não é expandido, e nenhuma contagem lhe é atribuída.",
             )
         )
-        tabelas.append(
-            relatorio.salvar_tabela(
-                _rep.distribuicao_transmissao(_alelos_m, _alelos_p),
-                saida / "tabelas",
-                "tabela_12_transmissao_c9orf72",
-                "Tabela 12 — Transmissão do C9orf72 alelo a alelo: genótipos possíveis do descendente em número "
-                "de repetições, com suas probabilidades",
-                f"P(portador de ≥ 1 alelo expandido) alelo a alelo = {_eq['p_portador_alelo_a_alelo']:.4f}, idêntica "
-                f"à fórmula de dosagem usada pelo artefato ({_eq['p_portador_por_dosagem']:.4f}; diferença "
-                f"{_eq['diferenca_absoluta']:.2e}). A representação por repetições é mais informativa — acompanha "
-                "alelos intermediários, que a dosagem descarta —, não um resultado diferente.",
+        if not _laudo_de_parente:
+            tabelas.append(
+                relatorio.salvar_tabela(
+                    _rep.distribuicao_transmissao(_alelos_m, _alelos_p),
+                    saida / "tabelas",
+                    "tabela_12_transmissao_c9orf72",
+                    "Tabela 12 — Transmissão do C9orf72 alelo a alelo: genótipos possíveis do descendente em número "
+                    "de repetições, com suas probabilidades",
+                    f"P(portador de ≥ 1 alelo expandido) alelo a alelo = {_eq['p_portador_alelo_a_alelo']:.4f}, idêntica "
+                    f"à fórmula de dosagem usada pelo artefato ({_eq['p_portador_por_dosagem']:.4f}; diferença "
+                    f"{_eq['diferenca_absoluta']:.2e}). A representação por repetições é mais informativa — acompanha "
+                    "alelos intermediários, que a dosagem descarta —, não um resultado diferente.",
+                )
             )
-        )
         tabelas.append(
             relatorio.salvar_tabela(
                 _rep.relatorio_limitacoes(par, laudo),
@@ -356,13 +438,20 @@ def executar(
         secoes.append(
             (
                 "Transmissão do C9orf72 por número de repetições",
-                f"Alelos do laudo — mãe: {'; '.join(str(a) for a in _alelos_m)}; pai: "
-                f"{'; '.join(str(a) for a in _alelos_p)}. A transmissão é modelada alelo a alelo, com o número de "
-                "repetições conservado, e reproduz exatamente a P(portador) da representação por dosagem "
-                f"(diferença {_eq['diferenca_absoluta']:.0e}); o ganho é descritivo. "
+                (
+                    f"Alelos do laudo — {_txt_alelos}. O laudo é de parente que sustenta a linhagem: os alelos do "
+                    "genitor não foram observados, então a transmissão alelo a alelo do casal (Tabela 12) não é "
+                    "apresentada e a probabilidade de transmissão do alelo expandido vem de τ (Tabela 14). "
+                    if _laudo_de_parente
+                    else f"Alelos do laudo — mãe: {'; '.join(str(a) for a in _alelos_m)}; pai: "
+                    f"{'; '.join(str(a) for a in _alelos_p)}. A transmissão é modelada alelo a alelo, com o número de "
+                    "repetições conservado, e reproduz exatamente a P(portador) da representação por dosagem "
+                    f"(diferença {_eq['diferenca_absoluta']:.0e}); o ganho é descritivo. "
+                )
                 + (
-                    f"Antecipação ATIVA: a idade de início do C9orf72 é adiantada em "
-                    f"{_ant['anos_por_geracao']:.1f} ano(s) (ver Tabela 13 para as ressalvas da fonte)."
+                    f"Antecipação marcada como ativa no YAML ({_ant['anos_por_geracao']:.1f} ano(s) por geração), "
+                    "mas o deslocamento não é aplicado às estimativas: as idades de início deste relatório não o "
+                    "incluem (Tabela 13)."
                     if _ant["ativo"]
                     else "Antecipação desligada no YAML (`genes.C9orf72.antecipacao.ativo: false`): a idade de "
                     "início não é deslocada. A Tabela 13 explica por que o parâmetro vem desligado."
@@ -390,8 +479,9 @@ def executar(
             )
         else:
             texto = (
-                "Nenhum lócus de risco utilizável: os lóci de risco encontrados têm genótipo não determinado num dos genitores e foram descartados "
-                "(TCC 4.3). O risco de transmissão dessas variantes não pode ser estimado sem um genótipo válido; o risco populacional de base não é modelado."
+                "Nenhum lócus de risco utilizável: os lóci de risco encontrados têm genótipo não determinado ou chamada reprovada no filtro de "
+                "qualidade num dos genitores e foram descartados (TCC 4.3). O risco de transmissão dessas variantes não pode ser estimado sem "
+                "um genótipo válido; o risco populacional de base não é modelado."
             )
         secoes.append(("Resultado", texto + extra + nota_descarte + nota_regra))
         rel = relatorio.escrever_relatorio(saida, f"Relatório do artefato — {rotulo or 'caso'}", secoes, tabelas, figs)
@@ -473,6 +563,7 @@ def executar(
             saida / "tabelas",
             "tabela_03_risco_vitalicio",
             "Tabela 3 — Probabilidade de transmissão (portador), penetrância e risco vitalício de manifestação por lócus e combinado, com intervalo de credibilidade de 95% (incerteza da penetrância) e idade de início",
+            nota_linhagem,
         )
     )
 
@@ -543,15 +634,26 @@ def executar(
         )
 
     # Texto do relatório
+    def _transmissao(l, locus) -> str:
+        """Como a variante chega ao descendente: dosagens do casal ou, na linhagem reconstruída, τ de cada linhagem."""
+        if locus.linhagem_reconstruida:
+            return (
+                f"τ = {locus.tau_mae:g} pela linhagem materna ({locus.origem_mae}) e "
+                f"{locus.tau_pai:g} pela paterna ({locus.origem_pai})"
+            )
+        return f"dosagens mãe/pai {l.dosagem_mae}/{l.dosagem_pai}"
+
     linhas = [
-        f"- **{l.variante}** ({l.heranca}; dosagens mãe/pai {l.dosagem_mae}/{l.dosagem_pai}): P(portador) = {_p(l.p_portador_exato)} (MC {_p(l.p_portador_mc)}); "
+        f"- **{l.variante}** ({l.heranca}; {_transmissao(l, locus)}): P(portador) = {_p(l.p_portador_exato)} (MC {_p(l.p_portador_mc)}); "
         f"penetrância média {_p(l.penetrancia_media)} [{_p(l.penetrancia_q025)}–{_p(l.penetrancia_q975)}]; risco vitalício {_p(l.p_manifesta_exato)} "
-        f"[{_p(l.p_manifesta_q025)}–{_p(l.p_manifesta_q975)}]; idade mediana de início {l.idade_mediana_exata:.1f} anos (p10–p90 MC: {l.idade_p10_mc:.0f}–{l.idade_p90_mc:.0f})."
-        for _, l in resumo.iterrows()
+        f"[{_p(l.p_manifesta_q025)}–{_p(l.p_manifesta_q975)}]; idade mediana de início {l.idade_mediana_exata:.1f} anos (p10–p90 MC: {_faixa_idade(l.idade_p10_mc, l.idade_p90_mc)})."
+        for (_, l), locus in zip(resumo.iterrows(), loci)
     ]
+    _primeiro = comb["idade_mediana_primeiro_inicio"]
     linhas.append(
         f"- **Combinado (qualquer lócus, independência)**: P(portador de ≥ 1) = {_p(comb['p_portador_qualquer_exato'])}; risco vitalício {_p(comb['p_manifesta_qualquer_exato'])} "
-        f"[{_p(comb['p_manifesta_qualquer_q025'])}–{_p(comb['p_manifesta_qualquer_q975'])}]; idade mediana do primeiro início {comb['idade_mediana_primeiro_inicio']:.1f} anos."
+        f"[{_p(comb['p_manifesta_qualquer_q025'])}–{_p(comb['p_manifesta_qualquer_q975'])}]; idade mediana do primeiro início "
+        + (f"{_primeiro:.1f} anos." if np.isfinite(_primeiro) else "não estimada (nenhuma manifestação simulada).")
     )
     secoes.append(("Resultado", "\n".join(linhas) + extra + nota_descarte + nota_regra))
     desvio_max = float(np.nanmax(ader[["desvio_manifesta_pymc_em_ep", "desvio_manifesta_numpy_em_ep"]].values))
@@ -652,7 +754,7 @@ def avaliar(
     par = carregar_parametros(config)
     dir_cenarios = Path(dir_cenarios)
     numeros = numeros or [c.numero for c in cenarios.CENARIOS]
-    tabela = anotacao.tabela_anotacao(base_real=base_clinvar)
+    tabela = anotacao.tabela_anotacao(base_real=base_clinvar, regra=anotacao.regra_conflitante_padrao(config))
     regioes = ingestao.carregar_regioes()
     brutos, resumos, tempos, coer, sens, recs, pulados = [], [], [], [], [], [], []
     for num in numeros:
@@ -885,7 +987,9 @@ def tudo(
         n_coerencia=n,
         base_clinvar=base_clinvar,
     )
-    fontes = anotacao.tabela_anotacao(base_real=base_clinvar).attrs.get("fontes", {})
+    fontes = anotacao.tabela_anotacao(
+        base_real=base_clinvar, regra=anotacao.regra_conflitante_padrao(config)
+    ).attrs.get("fontes", {})
     com_figura = [
         c for c in cenarios.CENARIOS if (saida / "cenarios" / f"figura_05_idade_inicio_cenario_{c.numero}.png").exists()
     ]
@@ -1192,7 +1296,9 @@ def comparar_cox(
     par = carregar_parametros(config)
     horizonte = float(horizonte or par.horizonte_anos)
     regioes = ingestao.carregar_regioes()
-    tabela = anotacao.tabela_anotacao(base_real=base_clinvar, curada=tabela_variantes)
+    tabela = anotacao.tabela_anotacao(
+        base_real=base_clinvar, curada=tabela_variantes, regra=anotacao.regra_conflitante_padrao(config)
+    )
     laudo = {k: v for k, v in (laudo_c9orf72 or {}).items() if v is not None}
 
     mae = anotacao.anotar(ingestao.ler_vcf(vcf_mae, regioes, par.filtro_qualidade), tabela, par.limiar_repeticoes)

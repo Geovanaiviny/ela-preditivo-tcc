@@ -11,6 +11,20 @@ os.environ.setdefault("PYTENSOR_FLAGS", "cxx=")
 from . import AVISO_LEGAL, __version__  # noqa: E402
 
 
+def _inteiro_positivo(valor: str) -> int:
+    n = int(valor)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"precisa ser um inteiro a partir de 1 (recebido: {valor})")
+    return n
+
+
+def _idade(valor: str) -> float:
+    idade = float(valor)
+    if not idade >= 0:
+        raise argparse.ArgumentTypeError(f"a idade não pode ser negativa (recebido: {valor})")
+    return idade
+
+
 def construir_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ela-preditivo",
@@ -40,9 +54,9 @@ def construir_parser() -> argparse.ArgumentParser:
         "--sexo", choices=["M", "F"], default=None, help="sexo do descendente (efeito documentado só para C9orf72)"
     )
     e.add_argument(
-        "--idade-atual", type=float, default=None, help="idade atual do descendente sem sintomas (condiciona o risco)"
+        "--idade-atual", type=_idade, default=None, help="idade atual do descendente sem sintomas (condiciona o risco)"
     )
-    e.add_argument("--n", type=int, default=10_000)
+    e.add_argument("--n", type=_inteiro_positivo, default=10_000)
     e.add_argument("--seed", type=int, default=42)
     e.add_argument("--motor", choices=["pymc", "numpy"], default="pymc")
     e.add_argument("--saida", required=True)
@@ -72,7 +86,7 @@ def construir_parser() -> argparse.ArgumentParser:
     a.add_argument("--dir-cenarios", default="data/sinteticos")
     a.add_argument("--saida", required=True)
     a.add_argument("--cenarios", nargs="+", type=int, default=None)
-    a.add_argument("--n", nargs="+", type=int, default=[1_000, 10_000, 100_000])
+    a.add_argument("--n", nargs="+", type=_inteiro_positivo, default=[1_000, 10_000, 100_000])
     a.add_argument("--repeticoes", type=int, default=30)
     a.add_argument("--seed", type=int, default=1000)
     a.add_argument("--sexo", choices=["M", "F"], default="F")
@@ -83,12 +97,12 @@ def construir_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("tudo", help="gera cenários, executa os 5 (dois sexos), avalia e escreve o índice")
     t.add_argument("--saida", default="resultados")
     t.add_argument("--seed", type=int, default=42)
-    t.add_argument("--n", type=int, default=10_000)
-    t.add_argument("--ns", nargs="+", type=int, default=[1_000, 10_000, 100_000])
+    t.add_argument("--n", type=_inteiro_positivo, default=10_000)
+    t.add_argument("--ns", nargs="+", type=_inteiro_positivo, default=[1_000, 10_000, 100_000])
     t.add_argument("--repeticoes", type=int, default=30)
     t.add_argument("--motor", choices=["pymc", "numpy"], default="pymc")
     t.add_argument("--config", default=None)
-    t.add_argument("--idade-atual", type=float, default=30.0)
+    t.add_argument("--idade-atual", type=_idade, default=30.0)
     _arg_base(t)
 
     x = sub.add_parser(
@@ -99,7 +113,7 @@ def construir_parser() -> argparse.ArgumentParser:
     x.add_argument("--vcf-pai", required=True)
     x.add_argument("--saida", required=True)
     x.add_argument("--sexo", choices=["M", "F"], default="F")
-    x.add_argument("--n", type=int, default=30_000, help="fecundações simuladas na coorte de regressão")
+    x.add_argument("--n", type=_inteiro_positivo, default=30_000, help="fecundações simuladas na coorte de regressão")
     x.add_argument("--seed", type=int, default=42)
     x.add_argument("--horizonte", type=float, default=None)
     x.add_argument("--config", default=None)
@@ -115,7 +129,7 @@ def construir_parser() -> argparse.ArgumentParser:
         "cobertura dos intervalos, divergência das curvas e robustez a erros de entrada",
     )
     v.add_argument("--saida", required=True)
-    v.add_argument("--n", type=int, default=20_000, help="descendentes na coorte de validação")
+    v.add_argument("--n", type=_inteiro_positivo, default=20_000, help="descendentes na coorte de validação")
     v.add_argument("--sexo", choices=["M", "F"], default="F")
     v.add_argument("--seed", type=int, default=20261123)
     v.add_argument("--repeticoes-cobertura", type=int, default=2_000)
@@ -136,7 +150,9 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     i.add_argument("--host", default="127.0.0.1", help="endereço de escuta (padrão: só a própria máquina)")
     i.add_argument("--porta", type=int, default=8000)
-    i.add_argument("--n", type=int, default=10_000, help="simulações por análise (igual ao padrão de 'executar')")
+    i.add_argument(
+        "--n", type=_inteiro_positivo, default=10_000, help="simulações por análise (igual ao padrão de 'executar')"
+    )
     i.add_argument("--seed", type=int, default=42)
     i.add_argument("--motor", choices=["pymc", "numpy"], default="pymc")
     i.add_argument(

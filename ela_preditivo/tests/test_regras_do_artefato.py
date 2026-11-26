@@ -103,6 +103,76 @@ def test_genotipo_indeterminado_descarta_o_locus_inteiro(tmp_path, parametros, c
     assert "Nenhum lócus de risco utilizável" in (tmp_path / "saida2" / "relatorio.md").read_text(encoding="utf-8")
 
 
+def test_chamada_de_risco_reprovada_no_filtro_descarta_o_locus(tmp_path, parametros, curada, vcf_minimo):
+    """Variante de risco chamada 0/1 e reprovada no filtro de qualidade: o filtro retira o registro, mas a chamada
+    reprovada não prova a ausência da variante. O lócus é descartado, como no genótipo não determinado, em vez de
+    valer como dosagem 0."""
+    mae = anotacao.anotar(
+        ingestao.ler_vcf(vcf_minimo(tmp_path / "mae.vcf", "MAE", [A5V + ("0/0",), R521C + ("0/1",)])), curada
+    )
+    pai = anotacao.anotar(  # SOD1 p.Ala5Val 0/1 com GQ 10 (limiar 30)
+        ingestao.ler_vcf(vcf_minimo(tmp_path / "pai.vcf", "PAI", [A5V + ("0/1", 40, 10), R521C + ("0/0",)])), curada
+    )
+    assert not bool(pai.loc[pai.gene == "SOD1", "aprovado"].item())
+    with pytest.warns(UserWarning, match="reprovada no filtro de qualidade"):
+        v = genotipo.vetor_dosagem(mae, pai, parametros, tabela=curada).set_index("gene")
+    # antes: dosagem do pai 0, lócus fora da tabela e "nenhum lócus de risco" para o SOD1
+    assert (
+        bool(v.loc["SOD1", "descartado"])
+        and pd.isna(v.loc["SOD1", "dosagem_pai"])
+        and v.loc["SOD1", "dosagem_mae"] == 0
+        and pd.isna(v.loc["SOD1", "p_portador_exato"])
+    )
+    assert "(pai)" in v.loc["SOD1", "observacao"] and "TCC 4.3" in v.loc["SOD1", "observacao"]
+    assert not bool(v.loc["FUS", "descartado"]) and v.loc["FUS", "p_portador_exato"] == pytest.approx(0.5)
+    r = pipeline.executar(
+        tmp_path / "mae.vcf",
+        tmp_path / "pai.vcf",
+        tmp_path / "saida",
+        n=300,
+        seed=1,
+        motor="numpy",
+        figuras=False,
+        base_clinvar=False,
+    )
+    assert [l.gene for l in r["loci"]] == ["FUS"]
+    texto = (tmp_path / "saida" / "relatorio.md").read_text(encoding="utf-8")
+    assert (
+        "chamada com o alelo de risco reprovada no filtro de qualidade (pai)" in texto and "SOD1 A4V (p.A5V)" in texto
+    )
+    # único lócus de risco com a chamada reprovada (aqui por DP): o relatório não afirma risco nulo
+    mae2 = vcf_minimo(tmp_path / "mae2.vcf", "MAE", [A5V + ("0/0",)])
+    pai2 = vcf_minimo(tmp_path / "pai2.vcf", "PAI", [A5V + ("0/1", 8, 90)])
+    r2 = pipeline.executar(mae2, pai2, tmp_path / "saida2", n=300, motor="numpy", figuras=False, base_clinvar=False)
+    assert r2["res"] is None and len(r2["vetor"]) == 1 and bool(r2["vetor"].descartado.all())
+    texto2 = (tmp_path / "saida2" / "relatorio.md").read_text(encoding="utf-8")
+    assert "Nenhum lócus de risco utilizável" in texto2 and "é nulo neste recorte" not in texto2
+
+
+def test_chamada_sem_o_alelo_reprovada_no_filtro_segue_como_antes(tmp_path, parametros, curada, vcf_minimo):
+    """Chamada 0/0 reprovada no filtro não descarta o lócus: sem o alelo alternativo na chamada, o registro reprovado
+    equivale a um registro ausente, e a dosagem daquele genitor continua 0."""
+    mae = anotacao.anotar(ingestao.ler_vcf(vcf_minimo(tmp_path / "mae.vcf", "MAE", [A5V + ("0/0", 40, 10)])), curada)
+    pai = anotacao.anotar(ingestao.ler_vcf(vcf_minimo(tmp_path / "pai.vcf", "PAI", [A5V + ("0/1",)])), curada)
+    v = genotipo.vetor_dosagem(mae, pai, parametros, tabela=curada)
+    assert len(v) == 1 and not bool(v.descartado.item())
+    assert v.dosagem_mae.item() == 0 and v.dosagem_pai.item() == 1 and v.p_portador_exato.item() == pytest.approx(0.5)
+
+
+def test_citacao_da_base_usa_a_release_que_o_arquivo_declara(tmp_path, variant_summary_fake, linha_vs):
+    """A release citada na anotação é a do próprio arquivo quando ele a declara (data no nome ou `##fileDate`); sem
+    declaração, vale a release da base consolidada do TCC."""
+    linha = linha_vs(clnsig="Pathogenic", revstat="criteria provided, single submitter", **A5V_VS)
+    sem_data = anotacao.carregar_variant_summary(variant_summary_fake(tmp_path / "vs.txt", [linha]))
+    com_data = anotacao.carregar_variant_summary(
+        variant_summary_fake(tmp_path / "variant_summary_2027-01-04.txt", [linha])
+    )
+    assert f"release {anotacao.RELEASE_BASE_TCC}" in sem_data.citacao.iloc[0]
+    assert (
+        "release 2027-01-04" in com_data.citacao.iloc[0] and anotacao.RELEASE_BASE_TCC not in com_data.citacao.iloc[0]
+    )
+
+
 # ---------------------------------------------------------------------------
 # A2 — classe "conflitante" existe e é contada à parte das incertas (Quadro 15 do TCC)
 # ---------------------------------------------------------------------------

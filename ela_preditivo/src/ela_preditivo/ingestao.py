@@ -382,7 +382,16 @@ def ler_vcf(
         arquivo.close()
     df = pd.DataFrame(linhas, columns=COLUNAS)
     df["dosagem"] = df["dosagem"].astype("Int64")
+    # arquivo sem nenhum registro: as colunas lógicas continuam booleanas, para os filtros seguintes
+    df["aprovado"], df["normalizada"] = df["aprovado"].astype(bool), df["normalizada"].astype(bool)
     df.attrs["vcf"] = {**meta, "arquivo": caminho.name, "amostra": nome_amostra, "montagem_esperada": montagem_esperada}
+    sem_metrica = int((df["dp"].isna() | df["gq"].isna()).sum())
+    if sem_metrica:
+        warnings.warn(
+            f"{caminho.name}: {sem_metrica} registro(s) sem DP ou GQ na coluna da amostra; o limiar correspondente do "
+            "filtro de qualidade não pôde ser aplicado a eles (TCC 4.3).",
+            stacklevel=2,
+        )
     return df
 
 
@@ -400,6 +409,7 @@ def resumo_ingestao(df: pd.DataFrame) -> dict:
         "por_motivo": motivos[motivos != ""].value_counts().to_dict(),
         "por_gene": df.loc[df.aprovado, "gene"].value_counts().to_dict(),
         "normalizadas": int(df.normalizada.sum()) if "normalizada" in df else 0,
+        "sem_dp_ou_gq": int((df.dp.isna() | df.gq.isna()).sum()) if {"dp", "gq"} <= set(df.columns) else 0,
         "no_dbsnp": (int(df.no_dbsnp.fillna(False).sum()) if "no_dbsnp" in df and df.no_dbsnp.notna().any() else None),
         "montagem": meta.get("montagem") or (df.montagem.iloc[0] if "montagem" in df and n else None),
         "evidencia_montagem": meta.get("evidencia"),

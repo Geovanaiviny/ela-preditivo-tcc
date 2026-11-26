@@ -145,3 +145,69 @@ def test_avaliar_reduzido(dir_cenarios, tmp_path):
     assert "não critério de aprovação" in texto and "pico_combinado_na_faixa_60_75" in texto
     # item A5: metadados registram a limpeza da pasta
     assert "saida_limpa" in json.loads((tmp_path / "av" / "metadados.json").read_text(encoding="utf-8"))
+
+
+def test_executar_com_um_genitor_sem_registros(dir_cenarios, tmp_path, vcf_minimo):
+    """VCF válido só com o cabeçalho: esse genitor entra com dosagem 0 e a execução segue até o fim."""
+    mae = vcf_minimo(tmp_path / "mae_vazia.vcf", "MAE", [])
+    r = pipeline.executar(
+        mae,
+        dir_cenarios / "cenario_1_pai.vcf",
+        tmp_path / "s",
+        n=500,
+        motor="numpy",
+        figuras=False,
+        base_clinvar=False,
+    )
+    assert r["res"] is not None and r["resumo"].p_portador_exato.iloc[0] == pytest.approx(0.5)
+    texto = (tmp_path / "s" / "relatorio.md").read_text(encoding="utf-8")
+    assert "0/0 registros aprovados (—)" in texto and "nan%" not in texto
+    # os dois genitores sem registros: nenhum lócus, e o relatório é escrito normalmente
+    pai = vcf_minimo(tmp_path / "pai_vazio.vcf", "PAI", [])
+    r2 = pipeline.executar(mae, pai, tmp_path / "s2", n=500, motor="numpy", figuras=False, base_clinvar=False)
+    assert r2["res"] is None and r2["vetor"].empty
+    assert "Nenhum lócus de risco" in (tmp_path / "s2" / "relatorio.md").read_text(encoding="utf-8")
+
+
+def test_locus_recessivo_com_um_so_genitor_portador(dir_cenarios, tmp_path):
+    """SOD1 p.Asp91Ala (recessiva) em heterozigose num só genitor: P(portador) = 0. Sem manifestação simulada não há
+    idade de início a relatar, e o texto diz isso em vez de imprimir um número inexistente."""
+    r = pipeline.executar(
+        dir_cenarios / "cenario_4_mae.vcf",
+        dir_cenarios / "cenario_1_mae.vcf",  # sem o registro do lócus
+        tmp_path / "rec",
+        n=500,
+        motor="numpy",
+        figuras=False,
+        base_clinvar=False,
+    )
+    assert r["resumo"].heranca.iloc[0] == "recessiva" and r["resumo"].p_portador_exato.iloc[0] == 0.0
+    assert r["combinado"]["p_manifesta_qualquer_exato"] == 0.0
+    resultado = (tmp_path / "rec" / "relatorio.md").read_text(encoding="utf-8").split("## Resultado")[1].split("##")[0]
+    assert "nan" not in resultado
+    assert "sem manifestação simulada" in resultado and "nenhuma manifestação simulada" in resultado
+
+
+def test_idade_atual_e_n_fora_da_faixa_sao_recusados(dir_cenarios, tmp_path):
+    saida = tmp_path / "s"
+    saida.mkdir()
+    (saida / "relatorio.md").write_text("execução anterior", encoding="utf-8")
+    for idade in (-1, 91):
+        with pytest.raises(ValueError, match="fora da faixa"):
+            pipeline.executar(
+                dir_cenarios / "cenario_1_mae.vcf",
+                dir_cenarios / "cenario_1_pai.vcf",
+                saida,
+                idade_atual=idade,
+                n=300,
+                motor="numpy",
+                figuras=False,
+                base_clinvar=False,
+            )
+    # a recusa vem antes de a pasta de saída ser limpa
+    assert (saida / "relatorio.md").read_text(encoding="utf-8") == "execução anterior"
+    base = ["executar", "--vcf-mae", "a.vcf", "--vcf-pai", "b.vcf", "--saida", str(tmp_path / "c")]
+    for extra in (["--idade-atual", "-5"], ["--n", "0"]):
+        with pytest.raises(SystemExit):
+            cli.construir_parser().parse_args(base + extra)
+    assert cli.construir_parser().parse_args(base + ["--idade-atual", "0", "--n", "1"]).idade_atual == 0.0

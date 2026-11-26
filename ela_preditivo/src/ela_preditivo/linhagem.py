@@ -55,6 +55,9 @@ O que NÃO é feito, e por quê
   variante. Para variantes patogênicas raras de ELA essa frequência é desconhecida ou ausente da base de
   anotação, e arbitrá-la mudaria o resultado sem fundamento. O arquivo é lido, o parente é listado, e fica
   registrado que ele não alterou o cálculo.
+- **Laudo do C9orf72 de parente que ficou fora do cálculo não é aproveitado.** A regra de prioridade vale por
+  linhagem, e a expansão não é lida do VCF: se o genitor tem VCF mas não tem laudo, e o laudo existe só para um
+  avô, avó, tio ou tia, o C9orf72 dessa linhagem não é avaliado. O caso é avisado na tela e no relatório.
 - **Verossimilhança completa de pedigree** (peeling de Elston-Stewart, com todos os parentes entrando como
   evidência simultânea em vez de por prioridade, e com prioris de fundador) fica como trabalho futuro.
 - **Irmãos, meio-irmãos, primos, bisavós e consanguinidade** não são modelados.
@@ -196,7 +199,8 @@ def resolver_fontes(familiares: list[Familiar]) -> dict[str, FonteLinhagem]:
             if fonte.ignorados:
                 fonte.motivo_ignorados = (
                     "o genótipo do genitor é conhecido e determina sozinho o alelo transmitido "
-                    "(propriedade de Markov do pedigree): parentes dessa linhagem não acrescentam informação"
+                    "(propriedade de Markov do pedigree): parentes dessa linhagem não acrescentam informação "
+                    "sobre as variantes lidas do VCF"
                 )
         elif avos:
             fonte.fontes = avos
@@ -244,12 +248,16 @@ def _laudo_sintetico(fontes: dict[str, FonteLinhagem]) -> dict | None:
     Mapeia a fonte de cada linhagem para o respectivo lugar de genitor, para que a descoberta do lócus de
     expansão e a sua classificação pela tabela de anotação continuem sendo feitas pelo código existente. O τ
     final não vem daqui: é recalculado em `vetor_linhagens` a partir das dosagens de cada parente.
+
+    Com mais de uma fonte com laudo na mesma linhagem (avó e avô), representa a linhagem o laudo de maior alelo:
+    basta um parente com alelo expandido para o lócus existir, qualquer que seja a ordem em que os arquivos chegaram.
     """
     laudo = {}
     for linhagem, fonte in fontes.items():
         com_laudo = [f for f in fonte.fontes if f.laudo_c9orf72 is not None]
         if com_laudo:
-            laudo[GENITOR_DA_LINHAGEM[linhagem]] = com_laudo[0].laudo_c9orf72
+            maior = max(com_laudo, key=lambda f: genotipo.interpretar_laudo_c9orf72(f.laudo_c9orf72)[1] or 0)
+            laudo[GENITOR_DA_LINHAGEM[linhagem]] = maior.laudo_c9orf72
     return laudo or None
 
 
@@ -403,6 +411,18 @@ def avisos(fontes: dict[str, FonteLinhagem], familiares: list[Familiar]) -> list
         if fonte.ignorados:
             nomes = ", ".join(f.rotulo for f in fonte.ignorados)
             msgs.append(f"Linhagem {linhagem}: {nomes} não entrou no cálculo — {fonte.motivo_ignorados}.")
+            # A expansão do C9orf72 não é lida do VCF (TCC 4.2.1): o arquivo de quem sustenta a linhagem não diz nada
+            # sobre ela. Se o laudo existe só para um parente que ficou fora do cálculo, o C9orf72 dessa linhagem
+            # não foi avaliado, e isso precisa ser dito em vez de coberto pelo aviso geral acima.
+            com_laudo = [f for f in fonte.ignorados if f.laudo_c9orf72 is not None]
+            if com_laudo and not any(f.laudo_c9orf72 is not None for f in fonte.fontes):
+                msgs.append(
+                    f"Linhagem {linhagem}: o laudo de repetições do C9orf72 de "
+                    f"{', '.join(f.rotulo for f in com_laudo)} não foi usado. A linhagem é sustentada por "
+                    f"{fonte.rotulo}, sem laudo, e o VCF não detecta a expansão (TCC 4.2.1): o C9orf72 dessa linhagem "
+                    "não foi avaliado, e o risco pode estar subestimado se houver expansão desse lado. Para avaliá-lo, "
+                    f"informe o laudo de repetições de {fonte.rotulo}."
+                )
     # Um sítio de risco pode aparecer no VCF com genótipo 0/0: o que importa é não haver nenhuma dosagem > 0.
     usados = {id(x) for fonte in fontes.values() for x in fonte.fontes}
     tios_sem_variante = [

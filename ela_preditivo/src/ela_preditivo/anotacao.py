@@ -30,6 +30,9 @@ CLASSES_PATOGENICAS = ("pathogenic", "likely pathogenic")
 MARCA_PENDENTE = "regra qualificada pendente"
 CLASSES = ("risco", "vus", "conflitante", "benigna", "nao_anotada", "intermediaria", "normal", "nao_classificada")
 LIMIAR_PADRAO = {"patogenico": 30, "intermediario": 24}
+# Release do ClinVar da base consolidada do TCC (4.2.2). Vale na citação só quando o arquivo não declara a sua
+# (`##fileDate` ou data no nome): uma release baixada depois é citada pela data que ela própria traz.
+RELEASE_BASE_TCC = "2026-09-28"
 # Nomes de arquivo reconhecidos em DIR_DADOS_BRUTOS, em ordem de preferência
 ARQUIVOS_BASE_REAL = (
     "base_consolidada_ela.csv",
@@ -272,13 +275,24 @@ def _anotar_repeticao(linha: pd.Series, tabela: pd.DataFrame, limiar: dict) -> d
     return base
 
 
+def _rs_descreve_o_mesmo_alelo(ref: str, alt: str, ref_tabela: str, alt_tabela: str) -> bool:
+    """O rs só completa a chave de coordenadas quando descreve o mesmo alelo (TCC 4.2.2): a classificação do ClinVar é do
+    alelo, não do sítio. Alelos iguais → sim. Entre dois indels a representação pode diferir (alinhamento) e o rs decide.
+    Substituição de base com outro alelo, ou substituição contra indel, é outra variante do mesmo sítio → não."""
+    do_vcf, da_tabela = (ref.upper(), alt.upper()), (ref_tabela.upper(), alt_tabela.upper())
+    if do_vcf == da_tabela:
+        return True
+    return not any(len(r) == 1 and len(a) == 1 for r, a in (do_vcf, da_tabela))
+
+
 def anotar(
     variantes: pd.DataFrame, tabela: pd.DataFrame | None = None, limiar_repeticoes: dict | None = None
 ) -> pd.DataFrame:
     """Cruza as variantes ingeridas com a tabela de anotação.
 
     Ordem das chaves: (cromossomo, posição, ref, alt) → identificador rs (coluna ID do VCF) → para repetições,
-    gene + contagem de repetições. Variantes sem correspondência recebem classe "nao_anotada".
+    gene + contagem de repetições. Variantes sem correspondência recebem classe "nao_anotada". O rs só anota quando
+    descreve o mesmo alelo; com outro alelo no mesmo rs a variante fica sem anotação (`rs_alelo_divergente`).
     """
     tabela = tabela_anotacao() if tabela is None else tabela
     limiar = {**LIMIAR_PADRAO, **(limiar_repeticoes or {})}
@@ -326,7 +340,10 @@ def anotar(
             if r is None and isinstance(v.id, str) and v.id.startswith("rs"):
                 cands = por_rs.get(v.id, [])
                 if len(cands) == 1:  # o rs só é chave complementar (TCC 4.2.2): um rs pode cobrir vários alelos
-                    r, chave = cands[0], "rs"
+                    if _rs_descreve_o_mesmo_alelo(str(v.ref), str(v.alt), str(cands[0].ref), str(cands[0].alt)):
+                        r, chave = cands[0], "rs"
+                    else:
+                        a["fonte_anotacao"] = "rs_alelo_divergente"
                 elif len(cands) > 1:
                     a["fonte_anotacao"] = f"rs_ambiguo:{len(cands)}_alelos"
             if r is not None:
@@ -355,7 +372,8 @@ def anotar(
                     }
                 )
         saida.append(a)
-    extra = pd.DataFrame(saida, index=variantes.index)
+    # `columns=cols`: um VCF sem nenhum registro também devolve o quadro com todas as colunas de anotação
+    extra = pd.DataFrame(saida, index=variantes.index, columns=cols)
     out = pd.concat([variantes, extra], axis=1)
     out.attrs = dict(variantes.attrs)  # metadados do cabeçalho do VCF (montagem etc.) seguem para o relatório
     return out
@@ -437,15 +455,9 @@ def _normalizar_data(texto) -> str | None:
     return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
 
 
-def identificar_base(caminho: str | Path) -> dict:
-    """Identidade de um arquivo de base, para a rastreabilidade das versões (TCC 4.2; `atualizacao.py`): nome, tamanho,
-    sha256 e release do ClinVar, lida do cabeçalho `##fileDate` (VCF) ou de uma data no nome do arquivo
-    (`clinvar_20260928.vcf`); None quando não identificável (ex.: `base_consolidada_ela.csv`)."""
-    caminho = Path(caminho)
-    h = hashlib.sha256()
-    with open(caminho, "rb") as f:
-        for bloco in iter(lambda: f.read(1 << 20), b""):
-            h.update(bloco)
+def _release_declarada(caminho: Path) -> tuple[str | None, str | None]:
+    """(release, de onde veio): `##fileDate` do cabeçalho (VCF) ou uma data no nome do arquivo; (None, None) se o
+    arquivo não declara a release."""
     release, fonte = None, None
     if ".vcf" in caminho.suffixes or caminho.suffix == ".gz":
         abrir = gzip.open if caminho.suffix == ".gz" else open
@@ -458,6 +470,19 @@ def identificar_base(caminho: str | Path) -> dict:
                     break
     if release is None and _normalizar_data(caminho.name):
         release, fonte = _normalizar_data(caminho.name), "nome do arquivo"
+    return release, fonte
+
+
+def identificar_base(caminho: str | Path) -> dict:
+    """Identidade de um arquivo de base, para a rastreabilidade das versões (TCC 4.2; `atualizacao.py`): nome, tamanho,
+    sha256 e release do ClinVar, lida do cabeçalho `##fileDate` (VCF) ou de uma data no nome do arquivo
+    (`clinvar_20260928.vcf`); None quando não identificável (ex.: `base_consolidada_ela.csv`)."""
+    caminho = Path(caminho)
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    release, fonte = _release_declarada(caminho)
     return {
         "arquivo": caminho.name,
         "caminho": str(caminho),
@@ -515,6 +540,7 @@ def carregar_variant_summary(
     df = df[pos.notna() & (pos > 0)].copy()
     ref, alt = df[col["referenceallelevcf"]].str.upper(), df[col["alternateallelevcf"]].str.upper()
     consolidada = "dbsnp_rsid_casado" in col
+    release = _release_declarada(caminho)[0] or RELEASE_BASE_TCC
     out = pd.DataFrame(
         {
             "gene": df["_gene"],
@@ -553,7 +579,7 @@ def carregar_variant_summary(
             ),
             "rs_dbsnp_casado": (df[col["dbsnp_rsid_casado"]].replace("", None) if consolidada else None),
             "metodo_dbsnp": (df[col["dbsnp_metodo_casamento"]].replace("", None) if consolidada else None),
-            "citacao": f"ClinVar {caminho.name} (release 2026-09-28, GRCh38; TCC 4.2.2)",
+            "citacao": f"ClinVar {caminho.name} (release {release}, GRCh38; TCC 4.2.2)",
             "conferido_em": None,
         }
     )
@@ -569,6 +595,7 @@ def carregar_clinvar_vcf(caminho: str | Path, genes=GENES, regra: dict | None = 
     para o formato da tabela de anotação. A coluna ID traz o VariationID; o rs vem de INFO/RS."""
     caminho = Path(caminho)
     abrir = __import__("gzip").open if caminho.suffix == ".gz" else open
+    release = _release_declarada(caminho)[0] or RELEASE_BASE_TCC
     linhas, montagem = [], None
     with abrir(caminho, "rt", encoding="utf-8") as f:
         for linha in f:
@@ -612,7 +639,7 @@ def carregar_clinvar_vcf(caminho: str | Path, genes=GENES, regra: dict | None = 
                     "repeticoes_min": None,
                     "consequencia": info.get("MC"),
                     "freq_alfa": _freq_alelo(info.get("AF_TGP")),
-                    "citacao": f"ClinVar {caminho.name} (VCF {montagem or 'GRCh38'}, release 2026-09-28; TCC 4.2.2)",
+                    "citacao": f"ClinVar {caminho.name} (VCF {montagem or 'GRCh38'}, release {release}; TCC 4.2.2)",
                 }
             )
     out = pd.DataFrame(linhas)
