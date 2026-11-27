@@ -117,10 +117,14 @@ def _reprovado_com_alelo(df: pd.DataFrame) -> pd.Series:
 
 
 def _nota_regra(v) -> str:
-    """Rastro da regra qualificada para classificação conflitante (TCC 4.2.2) na observação do lócus, quando foi
-    ela que levou a variante à classe `risco`. Em qualquer outro caso, observação vazia."""
-    if "regra_qualificada" in v and bool(v.get("regra_qualificada")) and isinstance(v.get("nota_regra"), str):
-        return str(v["nota_regra"])
+    """Rastro na observação do lócus: a regra qualificada para classificação conflitante (TCC 4.2.2), quando foi ela
+    que levou a variante à classe `risco`, ou a herança recessiva declarada no registro, quando foi ela que definiu a
+    herança. Em qualquer outro caso, observação vazia."""
+    nota = v.get("nota_regra") if "nota_regra" in v else None
+    if not isinstance(nota, str):
+        return ""
+    if bool(v.get("regra_qualificada")) or nota.startswith(anotacao.MARCA_HERANCA):
+        return nota
     return ""
 
 

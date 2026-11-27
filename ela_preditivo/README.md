@@ -164,8 +164,10 @@ Dependências pinadas em `pyproject.toml`: pymc 5.28.5, lifelines 0.30.3 (versã
 ela-preditivo gerar-cenarios --saida ela_preditivo/data/sinteticos
 
 # 2) executar um caso (as três camadas) e gravar relatório, tabelas e figuras
+#    cenário 3: o C9orf72 entra pelo laudo de repetições da mãe (--c9orf72-mae); sem ele, só o SOD1 é considerado
 ela-preditivo executar --vcf-mae ela_preditivo/data/sinteticos/cenario_3_mae.vcf \
                        --vcf-pai ela_preditivo/data/sinteticos/cenario_3_pai.vcf \
+                       --c9orf72-mae 45 \
                        --sexo F --idade-atual 30 --n 10000 --seed 42 --motor pymc --saida resultados/cenario_3_F
 
 # 3) avaliação transversal (estabilidade, tempo, coerência, calibração, sensibilidade)

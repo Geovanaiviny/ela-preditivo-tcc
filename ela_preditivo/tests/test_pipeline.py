@@ -211,3 +211,68 @@ def test_idade_atual_e_n_fora_da_faixa_sao_recusados(dir_cenarios, tmp_path):
         with pytest.raises(SystemExit):
             cli.construir_parser().parse_args(base + extra)
     assert cli.construir_parser().parse_args(base + ["--idade-atual", "0", "--n", "1"]).idade_atual == 0.0
+
+
+def test_execucao_recusada_nao_deixa_pasta_de_saida(dir_cenarios, tmp_path):
+    """Arquivo ausente, montagem errada ou laudo inválido: a recusa vem antes de qualquer gravação."""
+    mae, pai = dir_cenarios / "cenario_3_mae.vcf", dir_cenarios / "cenario_3_pai.vcf"
+    grch37 = tmp_path / "grch37.vcf"
+    grch37.write_text(mae.read_text(encoding="utf-8").replace("GRCh38", "GRCh37"), encoding="utf-8")
+    casos = {
+        "ausente": dict(vcf_mae=tmp_path / "nao_existe.vcf", erro=FileNotFoundError, trecho="não encontrado"),
+        "montagem": dict(vcf_mae=grch37, erro=ValueError, trecho="GRCh37"),
+        "laudo": dict(vcf_mae=mae, laudo_c9orf72={"mae": [2, 45, 60]}, erro=ValueError, trecho="no máximo 2 alelos"),
+    }
+    for nome, caso in casos.items():
+        saida = tmp_path / nome
+        with pytest.raises(caso["erro"], match=caso["trecho"]):
+            pipeline.executar(
+                caso["vcf_mae"],
+                pai,
+                saida,
+                sexo="F",
+                idade_atual=30,
+                n=300,
+                motor="numpy",
+                figuras=False,
+                laudo_c9orf72=caso.get("laudo_c9orf72"),
+                base_clinvar=False,
+            )
+        assert not saida.exists(), nome
+
+
+def test_cli_mostra_a_entrada_recusada_em_uma_linha(dir_cenarios, tmp_path, capsys):
+    argumentos = [
+        "--vcf-pai",
+        str(dir_cenarios / "cenario_1_pai.vcf"),
+        "--n",
+        "300",
+        "--motor",
+        "numpy",
+        "--so-tabela-curada",
+    ]
+    recusas = {
+        "arquivo VCF não encontrado": [
+            "--vcf-mae",
+            str(tmp_path / "nao_existe.vcf"),
+            "--sexo",
+            "F",
+            "--idade-atual",
+            "30",
+        ],
+        "fora da faixa do modelo": [
+            "--vcf-mae",
+            str(dir_cenarios / "cenario_1_mae.vcf"),
+            "--sexo",
+            "F",
+            "--idade-atual",
+            "95",
+        ],
+    }
+    for trecho, extra in recusas.items():
+        codigo = cli.main(["executar", *extra, *argumentos, "--saida", str(tmp_path / "recusada")])
+        erro = capsys.readouterr().err
+        assert codigo == 1
+        assert erro.startswith("erro: ") and trecho in erro
+        assert "Traceback" not in erro and len(erro.strip().splitlines()) == 1
+        assert not (tmp_path / "recusada").exists()

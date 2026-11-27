@@ -282,6 +282,25 @@ def _info_por_alt(info: dict, chave: str, indice_alt: int):
     return v
 
 
+def _abrir_leitor(caminho: Path) -> vcf.Reader:
+    """Abre o VCF e devolve o leitor, recusando com mensagem própria o arquivo ausente, vazio ou sem cabeçalho.
+
+    O texto é lido como UTF-8 com ou sem a marca de ordem de bytes (BOM) que alguns editores gravam no início do
+    arquivo: com a marca, a primeira linha deixava de ser reconhecida como cabeçalho. O `.gz` segue pelo leitor.
+    """
+    if not caminho.is_file():
+        raise FileNotFoundError(f"arquivo VCF não encontrado: {caminho}")
+    if caminho.stat().st_size == 0:
+        raise ValueError(f"{caminho.name}: o arquivo está vazio")
+    fluxo = None if caminho.suffix.lower() == ".gz" else open(caminho, encoding="utf-8-sig", errors="replace")
+    try:
+        return vcf.Reader(filename=str(caminho)) if fluxo is None else vcf.Reader(fsock=fluxo, filename=str(caminho))
+    except StopIteration:
+        if fluxo is not None:
+            fluxo.close()
+        raise ValueError(f"{caminho.name}: o arquivo não tem cabeçalho de VCF") from None
+
+
 def ler_vcf(
     caminho: str | Path,
     regioes: pd.DataFrame | None = None,
@@ -302,7 +321,7 @@ def ler_vcf(
     caminho = Path(caminho)
     regioes = carregar_regioes() if regioes is None else regioes
     filtro = {**FILTRO_PADRAO, **(filtro or {})}
-    leitor = vcf.Reader(filename=str(caminho))
+    leitor = _abrir_leitor(caminho)
     if not leitor.samples:
         raise ValueError(f"{caminho.name}: o VCF não tem coluna de amostra (FORMAT/genótipo)")
     if amostra and amostra not in leitor.samples:

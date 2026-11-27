@@ -28,7 +28,27 @@ CAMINHO_TABELA = DIR_DADOS / "variantes_curadas.csv"
 CAMINHO_PARAMETROS = DIR_CONFIG / "parametros_literatura.yaml"
 CLASSES_PATOGENICAS = ("pathogenic", "likely pathogenic")
 MARCA_PENDENTE = "regra qualificada pendente"
-CLASSES = ("risco", "vus", "conflitante", "benigna", "nao_anotada", "intermediaria", "normal", "nao_classificada")
+# Variante patogênica no ClinVar para uma condição fora do espectro da ELA: não sustenta risco de ELA
+CLASSE_OUTRA_CONDICAO = "outra_condicao"
+MARCA_OUTRA_CONDICAO = "patogênica para outra condição"
+MARCA_HERANCA = "herança declarada no ClinVar"
+CLASSES = (
+    "risco",
+    "vus",
+    "conflitante",
+    "benigna",
+    "nao_anotada",
+    "intermediaria",
+    "normal",
+    "nao_classificada",
+    CLASSE_OUTRA_CONDICAO,
+)
+# Condições do PhenotypeList/CLNDN. Espectro da ELA: a própria ELA, a demência frontotemporal e a doença do neurônio
+# motor. Os rótulos genéricos não nomeiam condição alguma.
+TERMOS_ESPECTRO_ELA = ("amyotrophic lateral sclerosis", "frontotemporal", "motor neuron")
+ROTULOS_GENERICOS = ("not provided", "not specified", "see cases", "inborn genetic diseases")
+_ROTULO_DO_GENE = re.compile(r"^[a-z0-9]+-related (disorder|condition)s?$")
+_SIGLA_DO_ESPECTRO = re.compile(r"\b(?:ftd)?als\d*\b|\bftd\d*\b")  # ALS, ALS1, FTD, FTDALS1
 LIMIAR_PADRAO = {"patogenico": 30, "intermediario": 24}
 # Release do ClinVar da base consolidada do TCC (4.2.2). Vale na citação só quando o arquivo não declara a sua
 # (`##fileDate` ou data no nome): uma release baixada depois é citada pela data que ela própria traz.
@@ -70,14 +90,17 @@ COLUNAS_TABELA = [
     "proporcao_patogenica",  # fração de Pathogenic + Likely pathogenic na abertura do conflito
     "heranca_declarada",  # modo de herança declarado num fenótipo de ELA: dominante, recessiva, ambas
     "regra_qualificada",  # True quando a classe `risco` veio da regra qualificada para conflitantes
-    "nota_regra",  # rastreabilidade da regra: abertura do conflito, proporção, herança usada ou motivo da recusa
+    # rastreabilidade das regras: abertura do conflito, proporção, herança usada ou motivo da recusa (conflitantes);
+    # herança recessiva declarada no registro; condição fora do espectro da ELA
+    "nota_regra",
     "fonte",
 ]
 
 
 def classificar_clnsig(clnsig) -> str:
     """Mapa CLNSIG → classe (TCC 4.2.2): só Pathogenic/Likely pathogenic sustentam risco; significado incerto ("vus") e
-    classificação conflitante ("conflitante") não sustentam e são contadas em separado (Quadro 15 do TCC).
+    classificação conflitante ("conflitante") não sustentam e são contadas em separado (Quadro 15 do TCC). A condição
+    do registro é conferida depois, em `_aplicar_condicao_e_heranca`.
 
     Ordem dos testes: vazio → "conflicting" ou patogênico e benigno misturados no mesmo valor → patogênico → benigno →
     incerto (Uncertain significance, VUS, VUS-high, Uncertain risk allele) → demais valores (not provided, risk factor...).
@@ -161,6 +184,54 @@ def heranca_declarada(fenotipos) -> str | None:
     return "ambas" if len(modos) == 2 else modos.pop()
 
 
+def condicoes_fora_do_espectro(fenotipos) -> list[str]:
+    """Condições nomeadas no PhenotypeList (ou CLNDN) de um registro que não cita a ELA nem o seu espectro.
+
+    Devolve as condições nomeadas quando nenhuma é do espectro da ELA (`TERMOS_ESPECTRO_ELA` ou a sigla, como "ALS1"
+    e "FTDALS1"). Devolve lista vazia quando alguma é, ou quando o registro só traz rótulos genéricos ("not provided",
+    "<gene>-related disorder"...): nesse caso não há condição nomeada e vale a classificação do ClinVar para o gene.
+    """
+    if _vazio(fenotipos):
+        return []
+    nomeadas = []
+    for item in re.split(r"[|;]", str(fenotipos).replace("_", " ")):
+        nome = item.strip()
+        t = nome.lower()
+        if not t:
+            continue
+        if any(termo in t for termo in TERMOS_ESPECTRO_ELA) or _SIGLA_DO_ESPECTRO.search(t):
+            return []
+        if t in ROTULOS_GENERICOS or _ROTULO_DO_GENE.match(t):
+            continue
+        nomeadas.append(nome)
+    return nomeadas
+
+
+def _aplicar_condicao_e_heranca(t: pd.DataFrame) -> None:
+    """Duas regras sobre as linhas de classe `risco`, lidas do PhenotypeList do próprio registro e aplicadas no lugar.
+
+    (a) Todas as condições nomeadas ficam fora do espectro da ELA → classe `outra_condicao`: a variante é patogênica
+        para outra doença e não recebe a penetrância nem a idade de início da ELA.
+    (b) Sem herança na tabela e com herança só recessiva declarada num fenótipo de ELA → herança recessiva, no lugar
+        do padrão do gene. A herança da tabela curada prevalece (`tabela_anotacao`).
+    O motivo fica em `nota_regra`, que começa por MARCA_OUTRA_CONDICAO ou por MARCA_HERANCA.
+    """
+    for i in t.index[t["classe"] == "risco"]:
+        fora = condicoes_fora_do_espectro(t.at[i, "fenotipos"])
+        if fora:
+            t.at[i, "classe"] = CLASSE_OUTRA_CONDICAO
+            t.at[i, "nota_regra"] = (
+                f"{MARCA_OUTRA_CONDICAO}: o registro cita {'; '.join(fora)} e nenhuma condição do espectro da ELA; "
+                "não conta como risco de ELA"
+            )
+        elif not isinstance(t.at[i, "heranca"], str) and t.at[i, "heranca_declarada"] == "recessiva":
+            t.at[i, "heranca"] = "recessiva"
+            t.at[i, "nota_regra"] = (
+                f"{MARCA_HERANCA}: o fenótipo de ELA do registro declara herança autossômica recessiva, "
+                "usada no lugar do padrão do gene"
+            )
+
+
 def _aplicar_regra_conflitante(t: pd.DataFrame, regra: dict | None) -> None:
     """Regra qualificada (TCC 4.2.2), aplicada no lugar às linhas de classe `conflitante`.
 
@@ -212,6 +283,7 @@ def _completar_colunas(t: pd.DataFrame, fonte: str, regra: dict | None = None) -
     t["regra_qualificada"] = False
     t["nota_regra"] = None
     _aplicar_regra_conflitante(t, regra)
+    _aplicar_condicao_e_heranca(t)
     return t[COLUNAS_TABELA + ["classe"]]
 
 
@@ -728,6 +800,9 @@ def tabela_anotacao(
         i = idx[k]
         if isinstance(r.heranca, str):
             real.loc[i, "heranca"] = r.heranca
+            # a herança conferida à mão prevalece sobre a declarada no registro, e a nota desta deixa de valer
+            if str(real.loc[i, "nota_regra"] or "").startswith(MARCA_HERANCA):
+                real.loc[i, "nota_regra"] = None
         _resolver_pendente(real, i, f"{r.gene} {r.nome_curto}")
         if not isinstance(real.loc[i, "nome_curto"], str) or not str(real.loc[i, "nome_curto"]).startswith("p."):
             real.loc[i, "nome_curto"] = r.nome_curto

@@ -248,6 +248,15 @@ def _laudo(args) -> dict | None:
 
 def main(argv=None) -> int:
     args = construir_parser().parse_args(argv)
+    try:
+        return _despachar(args)
+    except (ValueError, FileNotFoundError) as exc:
+        # entrada recusada (arquivo, montagem, laudo, idade, parâmetros): basta a mensagem, sem o rastro do Python
+        print(f"erro: {exc}", file=sys.stderr)
+        return 1
+
+
+def _despachar(args) -> int:
     from . import cenarios, pipeline
 
     if args.comando == "gerar-cenarios":

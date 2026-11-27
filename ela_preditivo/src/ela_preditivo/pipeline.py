@@ -153,15 +153,17 @@ def executar(
         raise ValueError(
             f"idade atual sem sintomas fora da faixa do modelo: {float(idade_atual):g} anos (aceito: de 0 a {horizonte:g})"
         )
-    removidos = _limpar_saida(saida, ARTEFATOS_EXECUCAO)
-    (saida / "tabelas").mkdir(parents=True, exist_ok=True)
-    (saida / "figuras").mkdir(exist_ok=True)
     regioes = ingestao.carregar_regioes()
     # a regra qualificada para classificação conflitante vem do mesmo YAML dos demais parâmetros (`config`)
     regra = anotacao.regra_conflitante_padrao(config)
     tabela = anotacao.tabela_anotacao(base_real=base_clinvar, curada=tabela_variantes, regra=regra)
     fontes = tabela.attrs.get("fontes", {})
     laudo = {k: v for k, v in (laudo_c9orf72 or {}).items() if v is not None}
+    # o laudo e os arquivos são conferidos antes de qualquer gravação: uma entrada recusada não deixa pasta de saída
+    from . import repeticoes as _rep
+
+    for _valor in laudo.values():
+        _rep.alelos_do_laudo(_valor, par, tabela)
 
     # Camada 1: ingestão e anotação
     fontes_linhagem, avisos_linhagem, familiares_lidos = None, [], []
@@ -250,6 +252,37 @@ def executar(
         + "; ".join(f"{r.gene} {r.nome_curto or r.id} — {r.nota_regra}" for r in _pela_regra.itertuples())
         + "."
     )
+    # variantes presentes (aprovadas, com o alelo alternativo) alcançadas pelas duas regras lidas do PhenotypeList:
+    # herança recessiva declarada no registro e condição fora do espectro da ELA
+    _presente = _anot.aprovado.astype(bool) & (pd.to_numeric(_anot.dosagem, errors="coerce").fillna(0) > 0)
+    _nota = (
+        _anot.nota_regra.fillna("").astype(str) if "nota_regra" in _anot.columns else pd.Series("", index=_anot.index)
+    )
+    _por_heranca = _anot[_presente & _nota.str.startswith(anotacao.MARCA_HERANCA)].drop_duplicates(
+        ["gene", "nome_curto"]
+    )
+    _outra = _anot[_presente & (_anot.classe == anotacao.CLASSE_OUTRA_CONDICAO)]
+    nota_heranca = (
+        ""
+        if _por_heranca.empty
+        else " Herança recessiva usada no lugar do padrão do gene, porque o fenótipo de ELA do registro do ClinVar a "
+        "declara: " + "; ".join(f"{r.gene} {r.nome_curto or r.id}" for r in _por_heranca.itertuples()) + "."
+    )
+    nota_outra = (
+        ""
+        if _outra.empty
+        else " Variantes patogênicas no ClinVar para outra condição, sem a ELA entre as condições do registro, não "
+        "contam como risco de ELA: "
+        + "; ".join(
+            f"{r.amostra}: {r.gene} {r.nome_curto or r.id} ({'; '.join(anotacao.condicoes_fora_do_espectro(r.fenotipos))})"
+            for r in _outra.itertuples()
+        )
+        + "."
+    )
+    nota_regra = nota_regra + nota_heranca + nota_outra
+    removidos = _limpar_saida(saida, ARTEFATOS_EXECUCAO)
+    (saida / "tabelas").mkdir(parents=True, exist_ok=True)
+    (saida / "figuras").mkdir(exist_ok=True)
     _anot.to_csv(saida / "variantes_ingeridas_anotadas.csv", index=False)
 
     def _qualidade_do_lado(lado: str) -> str:
@@ -374,7 +407,6 @@ def executar(
     # acrescenta tabelas quando há laudo de repetições, e não altera nenhum número já calculado — a equivalência
     # entre a transmissão alelo a alelo e a fórmula de dosagem é conferida e registrada na própria tabela.
     if laudo:
-        from . import repeticoes as _rep
 
         # Laudo vindo de avô, avó, tio ou tia que sustenta a linhagem: os alelos do genitor não foram observados, então
         # a tabela de alelos é listada por parente e a transmissão alelo a alelo do casal (Tabela 12) não se aplica.

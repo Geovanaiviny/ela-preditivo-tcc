@@ -250,3 +250,26 @@ def test_registro_sem_dp_ou_gq_e_avisado(tmp_path, dir_cenarios):
         warnings.simplefilter("error")
         completo = ingestao.ler_vcf(dir_cenarios / "cenario_1_pai.vcf")
     assert ingestao.resumo_ingestao(completo)["sem_dp_ou_gq"] == 0
+
+
+def test_vcf_com_marca_de_ordem_de_bytes_e_lido_como_o_mesmo_arquivo(tmp_path, vcf_minimo):
+    """Arquivo salvo com BOM por um editor de texto: antes a primeira linha deixava de ser lida como cabeçalho."""
+    sem = vcf_minimo(tmp_path / "sem.vcf", "MAE", [("21", 31659783, "rs121912442", "C", "T", "0/1")])
+    com = tmp_path / "com.vcf"
+    com.write_bytes(b"\xef\xbb\xbf" + sem.read_bytes())
+    a, b = ingestao.ler_vcf(sem), ingestao.ler_vcf(com)
+    pd.testing.assert_frame_equal(a.drop(columns="arquivo"), b.drop(columns="arquivo"))
+    assert len(b) == 1 and b.gene.item() == "SOD1" and b.attrs["vcf"]["montagem"] == "GRCh38"
+
+
+def test_vcf_vazio_sem_cabecalho_ou_ausente_e_recusado_com_mensagem_propria(tmp_path):
+    vazio = tmp_path / "vazio.vcf"
+    vazio.write_bytes(b"")
+    with pytest.raises(ValueError, match="vazio.vcf: o arquivo está vazio"):
+        ingestao.ler_vcf(vazio)
+    em_branco = tmp_path / "em_branco.vcf"
+    em_branco.write_text("\n\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="não tem cabeçalho de VCF"):
+        ingestao.ler_vcf(em_branco)
+    with pytest.raises(FileNotFoundError, match="arquivo VCF não encontrado"):
+        ingestao.ler_vcf(tmp_path / "nao_existe.vcf")
