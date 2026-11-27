@@ -94,7 +94,10 @@ def construir_parser() -> argparse.ArgumentParser:
     a.add_argument("--config", default=None)
     _arg_base(a)
 
-    t = sub.add_parser("tudo", help="gera cenários, executa os 5 (dois sexos), avalia e escreve o índice")
+    t = sub.add_parser(
+        "tudo",
+        help="gera cenários, executa os 5 (dois sexos), avalia, valida, compara com o Cox e escreve o índice",
+    )
     t.add_argument("--saida", default="resultados")
     t.add_argument("--seed", type=int, default=42)
     t.add_argument("--n", type=_inteiro_positivo, default=10_000)
@@ -342,9 +345,9 @@ def main(argv=None) -> int:
         )
         print(f"Relatório: {r['relatorio']}")
         print(
-            r["coeficientes"][["covariavel", "razao_de_riscos_hr", "hr_ic95_inf", "hr_ic95_sup", "valor_p"]].to_string(
-                index=False
-            )
+            r["coeficientes"][
+                ["covariavel", "razao_de_riscos_hr", "hr_ic95_inf", "hr_ic95_sup", "valor_p", "estimavel"]
+            ].to_string(index=False)
         )
         print(
             r["riscos_proporcionais"][["covariavel", "valor_p", "hipotese_de_riscos_proporcionais"]].to_string(

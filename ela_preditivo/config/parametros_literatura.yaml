@@ -93,7 +93,8 @@ genes:
     # Antecipação: idade de início menor a cada geração sucessiva em famílias que segregam a expansão.
     # Parâmetro registrado com a fonte e NÃO aplicado às estimativas: as idades de início calculadas pelo artefato
     # são as mesmas com `ativo` true ou false. `ativo` só muda como o relatório descreve o parâmetro (Tabela 13);
-    # o deslocamento que ele representaria é calculado à parte por `repeticoes.efeito_antecipacao`.
+    # o deslocamento que ele representaria é calculado à parte por `repeticoes.efeito_antecipacao` e aparece no
+    # relatório como cenário comparativo (Tabela 13b: idade de início com e sem antecipação).
     antecipacao:
       ativo: false
       anos_por_geracao: 5.4

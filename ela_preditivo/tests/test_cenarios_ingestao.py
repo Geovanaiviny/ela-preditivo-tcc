@@ -48,6 +48,12 @@ def test_normalizacao_cromossomo_e_regioes():
     assert ingestao.gene_da_posicao("21", 31659509, reg) == "SOD1"  # 157 pb acima do gene, dentro do flanco
     assert ingestao.gene_da_posicao("9", 27573529, reg) == "C9orf72"
     assert ingestao.gene_da_posicao("17", 7675088, reg) is None
+    # o índice usado na leitura registro a registro dá o mesmo gene, inclusive nas bordas de cada intervalo
+    indice = ingestao._indice_de_regioes(reg)
+    for r in reg.itertuples():
+        for pos in (r.inicio - 1, r.inicio, (r.inicio + r.fim) // 2, r.fim, r.fim + 1):
+            pelo_indice = next((g for ini, fim, g in indice.get(r.cromossomo, ()) if ini <= pos <= fim), None)
+            assert pelo_indice == ingestao.gene_da_posicao(r.cromossomo, pos, reg)
 
 
 def test_motivo_repeticao_biopython():
@@ -231,12 +237,14 @@ def test_registro_sem_dp_ou_gq_e_avisado(tmp_path, dir_cenarios):
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="x">',
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPAI",
         "chr21\t31659783\trs121912442\tC\tT\t99\tPASS\t.\tGT\t0/1",
+        "chr21\t31667290\trs80265967\tA\tC\t99\tPASS\t.\tGT\t./.",  # já reprovado: genótipo ausente
     ]
     p = tmp_path / "sem_metricas.vcf"
     p.write_text("\n".join(linhas) + "\n")
-    with pytest.warns(UserWarning, match="sem DP ou GQ"):
+    with pytest.warns(UserWarning, match="1 registro\\(s\\) aprovado\\(s\\) sem DP ou GQ"):
         df = ingestao.ler_vcf(p)
-    assert bool(df.aprovado.item()) and ingestao.resumo_ingestao(df)["sem_dp_ou_gq"] == 1
+    # só o registro aprovado conta: o de genótipo ausente já está fora por outro motivo
+    assert list(df.aprovado) == [True, False] and ingestao.resumo_ingestao(df)["sem_dp_ou_gq"] == 1
     # os VCFs dos cenários trazem as duas métricas: nenhum aviso, contagem zero
     with warnings.catch_warnings():
         warnings.simplefilter("error")

@@ -291,22 +291,38 @@ def c_index(tempo, evento, risco_predito) -> float:
 # ---------------------------------------------------------------------------
 # 1. Calibração (Brier Score e curva de calibração)
 # ---------------------------------------------------------------------------
+def _faixas_de_risco(risco: np.ndarray, n_faixas: int) -> list[np.ndarray]:
+    """Índices de cada faixa da curva de calibração, em ordem crescente de risco predito.
+
+    Quando o risco predito assume poucos valores distintos (na coorte de validação, um por configuração familiar),
+    cada valor forma a sua própria faixa. Repartir valores empatados em faixas de mesmo tamanho deixaria a
+    composição de cada faixa à mercê da ordem dada aos empates, que muda de uma máquina para outra, e com ela o erro
+    de calibração publicado. Com muitos valores distintos, faixas de mesmo tamanho, com ordenação estável.
+    """
+    valores = np.unique(risco)
+    if len(valores) <= 2 * n_faixas:
+        return [np.flatnonzero(risco == v) for v in valores]
+    return list(np.array_split(np.argsort(risco, kind="stable"), n_faixas))
+
+
 def calibracao(coorte: CoorteValidacao, taus=(50.0, 60.0, 70.0, 90.0), n_faixas: int = 5) -> dict:
     """Brier Score por horizonte e curva de calibração (risco predito vs frequência observada por Kaplan-Meier).
 
     Calibração ≠ discriminação: aqui se pergunta se 20 % predito corresponde a 20 % observado, não se o modelo
     ordena corretamente quem adoece antes (isso é a seção de discriminação).
+
+    As faixas da curva seguem `_faixas_de_risco`: na coorte de validação, uma por configuração familiar; `n_faixas`
+    só vale quando o risco predito tem muitos valores distintos.
     """
     d = coorte.dados
     tempo, evento = d.tempo.to_numpy(), d.evento.to_numpy()
+    configuracao = d.configuracao.to_numpy()
     linhas_bs, linhas_cal = [], []
     for tau in taus:
         risco = _f_predita_em(coorte, tau)
         linhas_bs.append(brier_ipcw(tempo, evento, risco, tau))
         # curva de calibração: faixas de risco predito; observado = 1 − KM(tau) dentro da faixa (trata censura)
-        ordem = np.argsort(risco)
-        grupos = np.array_split(ordem, n_faixas)
-        for i, gidx in enumerate(grupos, start=1):
+        for i, gidx in enumerate(_faixas_de_risco(risco, n_faixas), start=1):
             if not len(gidx):
                 continue
             km = KaplanMeierFitter().fit(tempo[gidx], event_observed=evento[gidx].astype(int))
@@ -318,6 +334,7 @@ def calibracao(coorte: CoorteValidacao, taus=(50.0, 60.0, 70.0, 90.0), n_faixas:
                 {
                     "tau": float(tau),
                     "faixa": i,
+                    "configuracoes": "; ".join(sorted(set(configuracao[gidx]))),
                     "n": int(len(gidx)),
                     "risco_predito_medio": float(risco[gidx].mean()),
                     "observado_km": obs,
@@ -583,8 +600,10 @@ def cobertura_intervalos(
     )
 
     # A banda publicada é estimada por percentis de N sorteios da prior, então ela própria tem erro de Monte
-    # Carlo: com N pequeno os percentis 2,5 e 97,5 ficam internos demais e a cobertura real cai abaixo de 95 %.
-    # Esta tabela mostra a dependência, e é o critério para escolher o N das execuções (ver Tabela 5).
+    # Carlo. Com N na casa das centenas os percentis 2,5 e 97,5 ficam imprecisos e a cobertura cai abaixo de 95 %;
+    # a partir de 1.000 sorteios a perda é menor que o erro de Monte Carlo da própria cobertura. Esta tabela mostra
+    # a cobertura obtida com cada N; o critério para escolher o N das execuções continua sendo a estabilidade
+    # (Tabela 5).
     linhas_n = []
     for n_b in ns_banda:
         s = rng.beta(alphas, betas, size=(n_b, len(genes)))

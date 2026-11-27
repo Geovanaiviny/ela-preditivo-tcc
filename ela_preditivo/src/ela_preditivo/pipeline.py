@@ -93,7 +93,7 @@ ARTEFATOS_EXECUCAO = (
     "variantes_ingeridas_anotadas.csv",
 )
 ARTEFATOS_AVALIACAO = ("tabelas", "figuras", "relatorio.md", "metadados.json", "estabilidade_execucoes.csv")
-ARTEFATOS_TUDO = ("sinteticos", "cenarios", "avaliacao", "tabelas", "README.md")
+ARTEFATOS_TUDO = ("sinteticos", "cenarios", "avaliacao", "validacao", "cox", "tabelas", "README.md")
 
 
 def _limpar_saida(saida: Path, artefatos) -> list[str]:
@@ -258,7 +258,7 @@ def executar(
             return f"- {rot}: nenhum arquivo enviado."
         sem_metrica = ing[lado].get("sem_dp_ou_gq") or 0
         extra = (
-            f"; {sem_metrica} registro(s) sem DP ou GQ no VCF, não avaliado(s) pelo limiar correspondente do filtro"
+            f"; {sem_metrica} registro(s) aprovado(s) sem DP ou GQ no VCF, não avaliado(s) pelo limiar correspondente do filtro"
             if sem_metrica
             else ""
         )
@@ -435,6 +435,30 @@ def executar(
             )
         )
         _ant = _rep.parametros_antecipacao(par)
+        # Antecipação como cenário comparativo: a idade de início do C9orf72 com e sem o deslocamento por geração.
+        # A tabela só descreve o que o parâmetro representaria; nenhuma estimativa da execução o aplica.
+        txt_antecipacao = ""
+        if _ant["configurado"] and _ant["anos_por_geracao"]:
+            _efeito = (
+                _rep.efeito_antecipacao(par, sexo).drop(columns="ativo").assign(usado_nas_estimativas=[True, False])
+            )
+            tabelas.append(
+                relatorio.salvar_tabela(
+                    _efeito,
+                    saida / "tabelas",
+                    "tabela_13b_antecipacao_c9orf72",
+                    "Tabela 13b — Antecipação no C9orf72: idade de início com e sem o deslocamento por geração, "
+                    "como cenário comparativo",
+                    f"Deslocamento de {_ant['anos_por_geracao']:.1f} ano(s) por geração; fonte e ressalvas do parâmetro "
+                    "na Tabela 13. As estimativas deste relatório usam a curva sem antecipação: a segunda linha mostra "
+                    "o que o parâmetro representaria e não entra em nenhum cálculo.",
+                )
+            )
+            txt_antecipacao = (
+                " A Tabela 13b mostra, como cenário comparativo, a idade mediana de início com e sem o deslocamento: "
+                f"{_efeito.idade_mediana_anos.iloc[0]:.1f} anos sem antecipação e "
+                f"{_efeito.idade_mediana_anos.iloc[1]:.1f} com ela."
+            )
         secoes.append(
             (
                 "Transmissão do C9orf72 por número de repetições",
@@ -456,6 +480,7 @@ def executar(
                     else "Antecipação desligada no YAML (`genes.C9orf72.antecipacao.ativo: false`): a idade de "
                     "início não é deslocada. A Tabela 13 explica por que o parâmetro vem desligado."
                 )
+                + txt_antecipacao
                 + " A idade de início não é modelada como função do número de repetições: a literatura é "
                 "contraditória e a medida no sangue não prediz o início (Tabela 13).",
             )
@@ -906,7 +931,8 @@ def tudo(
     idade_atual: float | None = 30.0,
     base_clinvar=None,
 ) -> dict:
-    """Gera os cenários, executa cada um para os dois sexos (com o laudo do C9orf72 de cada cenário), avalia e escreve o índice `README.md` em `saida`."""
+    """Gera os cenários, executa cada um para os dois sexos (com o laudo do C9orf72 de cada cenário), avalia, roda a
+    validação estatística e a comparação com o modelo de Cox (cenário 3) e escreve o índice `README.md` em `saida`."""
     saida = Path(saida)
     _limpar_saida(saida, ARTEFATOS_TUDO)
     t0 = time.perf_counter()
@@ -987,6 +1013,19 @@ def tudo(
         n_coerencia=n,
         base_clinvar=base_clinvar,
     )
+    # Validação estatística e modelo de Cox como comparação, com os mesmos padrões da linha de comando. O Cox usa o
+    # cenário 3, que tem dois lóci: com um só lócus a razão de riscos não é estimável (ver `cox.py`).
+    val = validar(saida / "validacao", config=config)
+    c3, linha3 = cenarios.cenario_por_numero(3), tab[tab.numero == 3].iloc[0]
+    cox_c3 = comparar_cox(
+        linha3.vcf_mae,
+        linha3.vcf_pai,
+        saida / "cox",
+        seed=seed,
+        config=config,
+        laudo_c9orf72=c3.laudo_c9orf72,
+        base_clinvar=base_clinvar,
+    )
     fontes = anotacao.tabela_anotacao(
         base_real=base_clinvar, regra=anotacao.regra_conflitante_padrao(config)
     ).attrs.get("fontes", {})
@@ -1021,6 +1060,14 @@ def tudo(
         "",
         "- [`avaliacao/relatorio.md`](avaliacao/relatorio.md) (Tabelas 5 a 9; Figuras 2, 3 e 7)",
         "",
+        "## Validação estatística",
+        "",
+        "- [`validacao/relatorio.md`](validacao/relatorio.md) (Tabelas V1 a V8; Figuras V1 a V5)",
+        "",
+        "## Modelo de Cox como comparação",
+        "",
+        "- [`cox/relatorio.md`](cox/relatorio.md) (cenário 3; Tabelas C1 a C4; Figura C1)",
+        "",
         "## Tabela consolidada",
         "",
         Path(tabela3["md"]).read_text(encoding="utf-8"),
@@ -1031,7 +1078,14 @@ def tudo(
         "",
     ]
     (saida / "README.md").write_text("\n".join(linhas), encoding="utf-8")
-    return {"saida": saida, "consolidado": cons, "avaliacao": av, "sem_locus": sem_locus}
+    return {
+        "saida": saida,
+        "consolidado": cons,
+        "avaliacao": av,
+        "validacao": val,
+        "cox": cox_c3,
+        "sem_locus": sem_locus,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1077,6 +1131,19 @@ def validar(
     )
     coorte = r["coorte"]
     coorte.dados.to_csv(saida / "coorte_validacao.csv", index=False)
+    # nota da Tabela V5b escrita a partir do diagnóstico de cada linha, e não de uma tendência suposta
+    por_n = r["cobertura"]["cobertura_por_n"]
+    fora = por_n[~por_n.diagnostico.str.startswith("compatível")]
+    nota_v5b = (
+        "Nesta execução as coberturas obtidas com os N avaliados são todas compatíveis com 95 %: a diferença entre "
+        "eles não se distingue do erro de Monte Carlo da própria cobertura."
+        if fora.empty
+        else "Nesta execução ficaram fora de 2 erros padrão: "
+        + "; ".join(
+            f"N = {_n(l.n_sorteios_da_banda)} ({l.cobertura_observada:.1%}, {l.diagnostico})" for l in fora.itertuples()
+        )
+        + "."
+    )
 
     tabelas = [
         relatorio.salvar_tabela(
@@ -1095,7 +1162,8 @@ def validar(
             "Tabela V2 — Curva de calibração: risco predito médio por faixa vs frequência observada na coorte "
             "sintética, estimada por Kaplan-Meier com IC 95 % (Greenwood)",
             "Calibração responde se 20 % predito corresponde a 20 % observado; não mede ordenação de risco, que é "
-            "a discriminação da Tabela V3.",
+            "a discriminação da Tabela V3. O risco predito depende só da configuração familiar, de modo que cada "
+            "faixa reúne os descendentes de uma configuração (coluna `configuracoes`).",
         ),
         relatorio.salvar_tabela(
             pd.concat([r["discriminacao_global"], r["discriminacao_landmark"]], ignore_index=True),
@@ -1134,8 +1202,8 @@ def validar(
             "tabela_v5b_cobertura_por_n",
             "Tabela V5b — Cobertura do intervalo de credibilidade de 95 % em função do número de sorteios usados "
             "para estimar seus percentis",
-            "A banda publicada é ela própria estimada por Monte Carlo: com N pequeno os percentis 2,5 e 97,5 ficam "
-            "internos demais e a cobertura real cai abaixo do nominal.",
+            "A banda publicada é ela própria estimada por Monte Carlo, pelos percentis 2,5 e 97,5 de N sorteios; com N "
+            "na casa das centenas esses percentis ficam imprecisos e a cobertura cai. " + nota_v5b,
         ),
         relatorio.salvar_tabela(
             r["divergencia"],
@@ -1354,6 +1422,88 @@ def comparar_cox(
     r = comp["resumo"].iloc[0]
     ph = comp["riscos_proporcionais"]
     coef = comp["coeficientes"]
+    # Os três textos abaixo são montados a partir das tabelas desta execução: com um só lócus de risco a razão de
+    # riscos não é estimável, e o que vale para dois lóci (riscos proporcionais rejeitados, Cox sem risco nulo no
+    # estrato sem alelo) deixa de valer.
+    estimaveis, nao_estimaveis = coef[coef.estimavel], coef[~coef.estimavel]
+    txt_resultado = "; ".join(
+        f"{c.covariavel}: HR = {c.razao_de_riscos_hr:.2f} [{c.hr_ic95_inf:.2f}–{c.hr_ic95_sup:.2f}]"
+        for c in estimaveis.itertuples()
+    )
+    if len(nao_estimaveis):
+        txt_resultado += ("; " if txt_resultado else "") + "; ".join(
+            f"{c.covariavel}: razão de riscos não estimável" for c in nao_estimaveis.itertuples()
+        )
+        txt_resultado += (
+            ". Na covariável não estimável todos os eventos ocorreram no maior valor da dosagem: sem nenhum evento "
+            "nos demais genótipos, o coeficiente cresce sem limite (separação completa) e nenhum valor finito de "
+            "razão de riscos descreve a passagem de risco nulo para risco positivo"
+        )
+    txt_resultado += f". Índice de concordância do Cox: {r.concordancia_cox:.4f}."
+
+    ph_avaliadas = ph[ph.valor_p.notna()]
+    if ph_avaliadas.empty:
+        txt_ph = (
+            "O teste de Schoenfeld não se aplica nesta coorte: sem razão de riscos estimável não há coeficiente "
+            "cujos resíduos testar. A causa é a mesma que tornaria o pressuposto insustentável — fora do genótipo "
+            "de risco o risco é nulo durante toda a vida, e não uma fração constante do risco dos demais. A "
+            "comparação abaixo, portanto, **não autoriza** concluir que um modelo é melhor que o outro pelos "
+            "números de ajuste."
+        )
+    elif bool(r.riscos_proporcionais_rejeitados):
+        txt_ph = (
+            "O teste de Schoenfeld **rejeita** a hipótese de riscos proporcionais ("
+            + "; ".join(f"{p.covariavel}: p = {p.valor_p:.2e}" for p in ph_avaliadas.itertuples())
+            + "). Era o esperado: sob penetrância incompleta a razão de riscos entre portadores e não "
+            "portadores não é constante — ela sobe na faixa de início e cai depois, porque a fração que nunca "
+            "manifesta esvazia o grupo em risco. A comparação abaixo, portanto, **não autoriza** concluir que "
+            "um modelo é melhor que o outro pelos números de ajuste: o Cox está sendo aplicado fora do seu "
+            "pressuposto."
+        )
+    else:
+        txt_ph = (
+            "O teste de Schoenfeld não rejeita a hipótese de riscos proporcionais nesta coorte ("
+            + "; ".join(f"{p.covariavel}: p = {p.valor_p:.3f}" for p in ph_avaliadas.itertuples())
+            + ")."
+        )
+    if len(ph_avaliadas) and len(ph_avaliadas) < len(ph):
+        txt_ph += " A covariável sem razão de riscos estimável não entra no teste."
+
+    por_estrato = comp["por_estrato"]
+    if int(r.estratos_comparaveis):
+        txt_comparacao = (
+            f"Nos {int(r.estratos_comparaveis)} de {int(r.estratos)} estratos genotípicos em que os dois modelos "
+            f"foram ajustados, o erro máximo médio em relação à curva teórica é {r.erro_max_medio_cura_mista:.4f} "
+            f"para o modelo de cura mista e {r.erro_max_medio_cox_nos_comparaveis:.4f} para o Cox; o modelo de cura "
+            f"mista fica mais próximo da verdade em {int(r.estratos_em_que_a_cura_mista_fica_mais_perto)} deles."
+        )
+    else:
+        txt_comparacao = (
+            "Nenhum estrato genotípico teve eventos suficientes para o ajuste do modelo de cura mista, de modo "
+            "que não há erro a comparar entre os dois modelos."
+        )
+    sem_risco = por_estrato[por_estrato.S_inf_verdadeiro >= 1 - 1e-9]
+    if len(sem_risco):
+        txt_comparacao += (
+            " Nos estratos sem o genótipo de risco a verdade é S(t) ≡ 1 (risco nulo). O modelo do artefato chega a "
+            "esse resultado pela própria estrutura, F(t) = P(C)·π·G(t) com P(C) = 0; sem eventos, o ajustador de "
+            "cura mista não é ajustado nesses estratos, e a Tabela C3 registra isso."
+        )
+        cox_desce = sem_risco[sem_risco.erro_max_cox > 0.005]
+        if len(cox_desce):
+            txt_comparacao += (
+                " O Cox não reproduz o risco nulo ("
+                + "; ".join(f"{e.estrato.replace('_', ' ')}: S = {e.S_inf_cox:.4f}" for e in cox_desce.itertuples())
+                + " no horizonte): por construção ele aplica o risco de base a todos e só o escala por exp(βx), "
+                "nunca o zera."
+            )
+        elif len(nao_estimaveis):
+            txt_comparacao += (
+                " O Cox também devolve S(t) ≡ 1 neles, mas só porque o coeficiente divergiu: sem razão de riscos "
+                "estimável ele se reduz, na prática, à curva de Kaplan-Meier do genótipo de risco, e deixa de "
+                "oferecer uma razão de riscos interpretável."
+            )
+    txt_comparacao += " Ver a Tabela C4 para o quadro completo das diferenças."
     secoes = [
         (
             "Configuração",
@@ -1362,40 +1512,9 @@ def comparar_cox(
             f"o restante do artefato. Lóci: {', '.join(l.rotulo for l in loci)}. Covariáveis do Cox: dosagem "
             f"alélica 0/1/2 do descendente em cada lócus. Eventos observados: {_n(r.eventos)} de {_n(r.n)}.",
         ),
-        (
-            "Resultado do modelo de Cox",
-            "; ".join(
-                f"{c.covariavel}: HR = {c.razao_de_riscos_hr:.2f} [{c.hr_ic95_inf:.2f}–{c.hr_ic95_sup:.2f}]"
-                for c in coef.itertuples()
-            )
-            + f". Índice de concordância do Cox: {r.concordancia_cox:.4f}.",
-        ),
-        (
-            "Pressuposto de riscos proporcionais",
-            (
-                "O teste de Schoenfeld **rejeita** a hipótese de riscos proporcionais ("
-                + "; ".join(f"{p.covariavel}: p = {p.valor_p:.2e}" for p in ph.itertuples())
-                + "). Era o esperado: sob penetrância incompleta a razão de riscos entre portadores e não "
-                "portadores não é constante — ela sobe na faixa de início e cai depois, porque a fração que nunca "
-                "manifesta esvazia o grupo em risco. A comparação abaixo, portanto, **não autoriza** concluir que "
-                "um modelo é melhor que o outro pelos números de ajuste: o Cox está sendo aplicado fora do seu "
-                "pressuposto."
-                if bool(r.riscos_proporcionais_rejeitados)
-                else "O teste de Schoenfeld não rejeita a hipótese de riscos proporcionais nesta coorte ("
-                + "; ".join(f"{p.covariavel}: p = {p.valor_p:.3f}" for p in ph.itertuples())
-                + ")."
-            ),
-        ),
-        (
-            "Comparação com o modelo de cura mista",
-            f"Erro máximo médio em relação à curva teórica, entre os {int(r.estratos)} estratos genotípicos: "
-            f"{r.erro_max_medio_cura_mista:.4f} para o modelo de cura mista e {r.erro_max_medio_cox:.4f} para o Cox; "
-            f"o modelo de cura mista fica mais próximo da verdade em {int(r.estratos_em_que_a_cura_mista_fica_mais_perto)} "
-            f"estratos. A diferença estrutural aparece no estrato sem alelo de risco: a verdade é S(t) ≡ 1 (risco "
-            "nulo), e o modelo de cura mista a reproduz, enquanto o Cox não consegue — por construção ele aplica o "
-            "risco de base a todo mundo e só o escala por exp(βx), nunca o zera. Ver a Tabela C4 para o quadro "
-            "completo das diferenças.",
-        ),
+        ("Resultado do modelo de Cox", txt_resultado),
+        ("Pressuposto de riscos proporcionais", txt_ph),
+        ("Comparação com o modelo de cura mista", txt_comparacao),
         (
             "Limitações desta comparação",
             "A coorte é sintética e gerada pelo próprio modelo de cura mista, o que favorece esse modelo por "
@@ -1420,6 +1539,7 @@ def comparar_cox(
         laudo_c9orf72=laudo or None,
         loci=[l.rotulo for l in loci],
         covariaveis=comp["cox"].covariaveis_,
+        covariaveis_nao_estimaveis=list(comp["cox"].nao_estimaveis_),
         riscos_proporcionais_rejeitados=bool(r.riscos_proporcionais_rejeitados),
         tempo_total_s=round(time.perf_counter() - t_ini, 2),
         saida_limpa=removidos,

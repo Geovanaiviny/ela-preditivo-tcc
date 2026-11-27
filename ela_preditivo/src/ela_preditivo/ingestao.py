@@ -126,6 +126,16 @@ def gene_da_posicao(cromossomo: str, posicao: int, regioes: pd.DataFrame) -> str
     return None if hit.empty else str(hit.iloc[0].gene)
 
 
+def _indice_de_regioes(regioes: pd.DataFrame) -> dict[str, list[tuple[int, int, str]]]:
+    """Intervalos dos genes-alvo por cromossomo, na ordem do quadro de regiões. `ler_vcf` consulta este índice a cada
+    registro: dá o mesmo gene que `gene_da_posicao`, sem filtrar o quadro inteiro a cada linha do arquivo, que era o
+    que dominava o tempo de leitura de um VCF grande."""
+    indice: dict[str, list[tuple[int, int, str]]] = {}
+    for r in regioes.itertuples(index=False):
+        indice.setdefault(str(r.cromossomo), []).append((int(r.inicio), int(r.fim), str(r.gene)))
+    return indice
+
+
 # ---------------------------------------------------------------------------
 # Montagem de referência e normalização da representação (TCC 4.2.1, "quatro cuidados")
 # ---------------------------------------------------------------------------
@@ -313,6 +323,7 @@ def ler_vcf(
     idx = leitor.samples.index(amostra) if amostra else 0
     nome_amostra = leitor.samples[idx]
     tem_db = "DB" in (leitor.infos or {})
+    indice = _indice_de_regioes(regioes)
     linhas = []
     for rec in leitor:
         call = rec.samples[idx]
@@ -326,7 +337,7 @@ def ler_vcf(
             pos, ref, alt, normalizada = (
                 normalizar_alelos(rec.POS, rec.REF, alt_vcf) if normalizar else (int(rec.POS), rec.REF, alt_vcf, False)
             )
-            gene = gene_da_posicao(crom, pos, regioes)
+            gene = next((g for inicio, fim, g in indice.get(crom, ()) if inicio <= pos <= fim), None)
             tipo = _tipo(ref, alt, rec.INFO, gene)
             dosagem = gt_alelos.count(str(i)) if gt_alelos else np.nan
             motivos = []
@@ -385,11 +396,12 @@ def ler_vcf(
     # arquivo sem nenhum registro: as colunas lógicas continuam booleanas, para os filtros seguintes
     df["aprovado"], df["normalizada"] = df["aprovado"].astype(bool), df["normalizada"].astype(bool)
     df.attrs["vcf"] = {**meta, "arquivo": caminho.name, "amostra": nome_amostra, "montagem_esperada": montagem_esperada}
-    sem_metrica = int((df["dp"].isna() | df["gq"].isna()).sum())
+    # só os aprovados interessam aqui: registro já reprovado por outro motivo não chega ao cálculo de qualquer modo
+    sem_metrica = int(((df["dp"].isna() | df["gq"].isna()) & df["aprovado"]).sum())
     if sem_metrica:
         warnings.warn(
-            f"{caminho.name}: {sem_metrica} registro(s) sem DP ou GQ na coluna da amostra; o limiar correspondente do "
-            "filtro de qualidade não pôde ser aplicado a eles (TCC 4.3).",
+            f"{caminho.name}: {sem_metrica} registro(s) aprovado(s) sem DP ou GQ na coluna da amostra; o limiar "
+            "correspondente do filtro de qualidade não pôde ser aplicado a eles (TCC 4.3).",
             stacklevel=2,
         )
     return df
@@ -409,7 +421,11 @@ def resumo_ingestao(df: pd.DataFrame) -> dict:
         "por_motivo": motivos[motivos != ""].value_counts().to_dict(),
         "por_gene": df.loc[df.aprovado, "gene"].value_counts().to_dict(),
         "normalizadas": int(df.normalizada.sum()) if "normalizada" in df else 0,
-        "sem_dp_ou_gq": int((df.dp.isna() | df.gq.isna()).sum()) if {"dp", "gq"} <= set(df.columns) else 0,
+        "sem_dp_ou_gq": (
+            int(((df.dp.isna() | df.gq.isna()) & df.aprovado.astype(bool)).sum())
+            if {"dp", "gq"} <= set(df.columns)
+            else 0
+        ),
         "no_dbsnp": (int(df.no_dbsnp.fillna(False).sum()) if "no_dbsnp" in df and df.no_dbsnp.notna().any() else None),
         "montagem": meta.get("montagem") or (df.montagem.iloc[0] if "montagem" in df and n else None),
         "evidencia_montagem": meta.get("evidencia"),

@@ -426,8 +426,9 @@ def relatorio_limitacoes(parametros: Parametros, laudo: dict | None = None) -> p
                     )
                 ),
                 "o_que_o_artefato_faz": (
-                    "registra o parâmetro com a fonte; as estimativas de idade de início não aplicam o deslocamento, "
-                    "com o parâmetro ativo ou desligado"
+                    "registra o parâmetro com a fonte e mostra, em tabela à parte, a idade de início com e sem o "
+                    "deslocamento; as estimativas de idade de início não aplicam o deslocamento, com o parâmetro "
+                    "ativo ou desligado"
                 ),
                 "limitacao": (
                     "a evidência clínica é de uma coorte (VAN MOSSEVELDE et al., 2017) e os próprios autores "

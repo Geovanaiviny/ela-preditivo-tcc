@@ -291,3 +291,42 @@ def test_antecipacao_ativa_no_yaml_nao_entra_nas_estimativas_e_o_relatorio_o_diz
     assert "sem efeito nas estimativas" in linha.situacao and "não aplicam o deslocamento" in linha.o_que_o_artefato_faz
     desligada = R.relatorio_limitacoes(carregar_parametros(), {"mae": 45}).set_index("aspecto").loc["antecipação"]
     assert "DESLIGADO" in desligada.situacao and "não aplicam o deslocamento" in desligada.o_que_o_artefato_faz
+
+
+def test_relatorio_traz_a_antecipacao_como_cenario_comparativo(tmp_path, dir_cenarios):
+    """Com laudo, o relatório ganha a tabela da idade de início com e sem antecipação. É comparação: a linha sem
+    antecipação é a que as estimativas usam, e coincide com a idade mediana da Tabela 3."""
+    import pandas as pd
+
+    from ela_preditivo import pipeline
+
+    r = pipeline.executar(
+        dir_cenarios / "cenario_2_mae.vcf",
+        dir_cenarios / "cenario_2_pai.vcf",
+        tmp_path / "c2",
+        sexo="F",
+        n=1_000,
+        motor="numpy",
+        laudo_c9orf72={"mae": 45},
+        base_clinvar=False,
+        figuras=False,
+    )
+    assert "tabela_13b_antecipacao_c9orf72" in {t["nome"] for t in r["tabelas"]}
+    t = pd.read_csv(tmp_path / "c2" / "tabelas" / "tabela_13b_antecipacao_c9orf72.csv")
+    assert len(t) == 2 and list(t.usado_nas_estimativas) == [True, False]
+    anos = R.parametros_antecipacao(carregar_parametros())["anos_por_geracao"]
+    assert t.idade_mediana_anos.iloc[0] - t.idade_mediana_anos.iloc[1] == pytest.approx(anos, abs=0.01)
+    assert t.idade_mediana_anos.iloc[0] == pytest.approx(r["resumo"].idade_mediana_exata.iloc[0], abs=0.01)
+    texto = (tmp_path / "c2" / "relatorio.md").read_text(encoding="utf-8")
+    assert "Tabela 13b" in texto and "cenário comparativo" in texto
+    # sem laudo não há seção do C9orf72 nem a tabela de antecipação
+    r = pipeline.executar(
+        dir_cenarios / "cenario_1_mae.vcf",
+        dir_cenarios / "cenario_1_pai.vcf",
+        tmp_path / "c1",
+        n=500,
+        motor="numpy",
+        base_clinvar=False,
+        figuras=False,
+    )
+    assert "tabela_13b_antecipacao_c9orf72" not in {t["nome"] for t in r["tabelas"]}

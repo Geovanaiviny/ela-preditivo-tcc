@@ -77,11 +77,28 @@ def coorte_regressao(res: ResultadoSimulacao, horizonte: float = 90.0) -> pd.Dat
     return df
 
 
+def covariaveis_nao_estimaveis(coorte: pd.DataFrame, covariaveis: list[str]) -> list[str]:
+    """Covariáveis cuja razão de riscos não é estimável na coorte: todos os eventos ocorreram no maior valor observado
+    da dosagem (separação completa).
+
+    Sem nenhum evento nos demais genótipos, a verossimilhança parcial cresce sem limite com o coeficiente; o ajuste
+    para num número enorme, com erro padrão maior ainda, que não é uma estimativa. É o que acontece quando um único
+    lócus de risco segrega no casal: quem não herda o genótipo de risco não tem evento algum, porque o modelo não
+    inclui risco populacional de base. Com dois lóci há eventos nos dois níveis de cada dosagem (pelo outro lócus) e
+    o coeficiente é finito.
+    """
+    eventos = coorte[coorte.evento == 1]
+    if eventos.empty:
+        return []
+    return [c for c in covariaveis if coorte[c].nunique() > 1 and eventos[c].min() == coorte[c].max()]
+
+
 def ajustar_cox(coorte: pd.DataFrame, covariaveis: list[str] | None = None, penalizador: float = 0.0) -> CoxPHFitter:
     """Ajusta o `CoxPHFitter` da Lifelines na coorte de regressão.
 
     Covariáveis padrão: a dosagem alélica de cada lócus. Covariáveis sem variação na coorte (dosagem constante)
-    são removidas, porque o Cox não as identifica.
+    são removidas, porque o Cox não as identifica. As que têm variação mas não admitem razão de riscos finita
+    (`covariaveis_nao_estimaveis`) ficam registradas em `nao_estimaveis_`.
     """
     covariaveis = list(covariaveis or coorte.attrs.get("covariaveis_dose", []))
     uteis = [c for c in covariaveis if coorte[c].nunique() > 1]
@@ -95,13 +112,25 @@ def ajustar_cox(coorte: pd.DataFrame, covariaveis: list[str] | None = None, pena
         warnings.simplefilter("ignore")
         cph.fit(coorte[["duracao", "evento", *uteis]], duration_col="duracao", event_col="evento")
     cph.covariaveis_ = uteis
+    cph.nao_estimaveis_ = covariaveis_nao_estimaveis(coorte, uteis)
     return cph
 
 
+NAO_ESTIMAVEL = (
+    "razão de riscos não estimável: todos os eventos ocorreram no maior valor da dosagem e não há evento nos demais "
+    "genótipos (separação completa); o coeficiente cresce sem limite e o número devolvido pelo ajuste não é estimativa"
+)
+
+
 def tabela_coeficientes(cph: CoxPHFitter) -> pd.DataFrame:
-    """Coeficientes do Cox: log-razão de riscos, razão de riscos (HR) e IC 95 %, por covariável."""
+    """Coeficientes do Cox: log-razão de riscos, razão de riscos (HR) e IC 95 %, por covariável.
+
+    Covariável sem razão de riscos estimável (`nao_estimaveis_`) fica com as colunas numéricas vazias e
+    `estimavel = False`, em vez de exibir o valor em que o ajuste parou.
+    """
     s = cph.summary
-    return pd.DataFrame(
+    estimavel = ~s.index.isin(getattr(cph, "nao_estimaveis_", []))
+    t = pd.DataFrame(
         {
             "covariavel": s.index,
             "coeficiente_log_hr": s["coef"].round(4).to_numpy(),
@@ -111,36 +140,65 @@ def tabela_coeficientes(cph: CoxPHFitter) -> pd.DataFrame:
             "hr_ic95_sup": s["exp(coef) upper 95%"].round(4).to_numpy(),
             "estatistica_z": s["z"].round(3).to_numpy(),
             "valor_p": s["p"].to_numpy(),
+            "estimavel": estimavel,
             "interpretacao": [
                 f"cada cópia a mais do alelo de risco multiplica o risco instantâneo por {hr:.2f}"
                 for hr in s["exp(coef)"]
             ],
         }
     )
+    numericas = [
+        "coeficiente_log_hr",
+        "erro_padrao",
+        "razao_de_riscos_hr",
+        "hr_ic95_inf",
+        "hr_ic95_sup",
+        "estatistica_z",
+        "valor_p",
+    ]
+    t.loc[~estimavel, numericas] = np.nan
+    t.loc[~estimavel, "interpretacao"] = NAO_ESTIMAVEL
+    return t
 
 
 def testar_riscos_proporcionais(cph: CoxPHFitter, coorte: pd.DataFrame) -> pd.DataFrame:
     """Teste de riscos proporcionais pelos resíduos de Schoenfeld escalonados, por covariável e global.
 
-    Valor-p baixo = a razão de riscos muda ao longo do tempo e a hipótese central do Cox não se sustenta.
+    Valor-p baixo = a razão de riscos muda ao longo do tempo e a hipótese central do Cox não se sustenta. Para a
+    covariável sem razão de riscos estimável o teste não é avaliado: não há coeficiente finito cujos resíduos testar.
     """
     cols = ["duracao", "evento", *cph.covariaveis_]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = proportional_hazard_test(cph, coorte[cols], time_transform="rank")
     s = r.summary
-    linhas = [
-        {
-            "covariavel": idx if isinstance(idx, str) else " / ".join(str(x) for x in idx),
-            "estatistica_qui2": round(float(linha["test_statistic"]), 3),
-            "graus_de_liberdade": int(linha.get("degrees_of_freedom", 1)),
-            "valor_p": float(linha["p"]),
-            "hipotese_de_riscos_proporcionais": "rejeitada (p < 0,05)" if linha["p"] < 0.05 else "não rejeitada",
-        }
-        for idx, linha in s.iterrows()
-    ]
+    nao_estimaveis = set(getattr(cph, "nao_estimaveis_", []))
+    linhas = []
+    for idx, linha in s.iterrows():
+        nome = idx if isinstance(idx, str) else " / ".join(str(x) for x in idx)
+        if nome in nao_estimaveis:
+            linhas.append(
+                {
+                    "covariavel": nome,
+                    "estatistica_qui2": np.nan,
+                    "graus_de_liberdade": int(linha.get("degrees_of_freedom", 1)),
+                    "valor_p": np.nan,
+                    "hipotese_de_riscos_proporcionais": "não avaliada (razão de riscos não estimável)",
+                }
+            )
+            continue
+        linhas.append(
+            {
+                "covariavel": nome,
+                "estatistica_qui2": round(float(linha["test_statistic"]), 3),
+                "graus_de_liberdade": int(linha.get("degrees_of_freedom", 1)),
+                "valor_p": float(linha["p"]),
+                "hipotese_de_riscos_proporcionais": "rejeitada (p < 0,05)" if linha["p"] < 0.05 else "não rejeitada",
+            }
+        )
     df = pd.DataFrame(linhas)
     df.attrs["alguma_rejeitada"] = bool((df.valor_p < 0.05).any())
+    df.attrs["avaliadas"] = int(df.valor_p.notna().sum())
     return df
 
 
@@ -241,6 +299,8 @@ def comparar(
         ["cura mista não ajustada (sem eventos suficientes no estrato)", "Cox"],
         default="cura mista",
     )
+    # a comparação de erro entre os dois modelos só vale nos estratos em que a cura mista foi ajustada
+    comparaveis = tabela[tabela.erro_max_cura_mista.notna()]
     resumo = {
         "concordancia_cox": round(float(cph.concordance_index_), 4),
         "log_verossimilhanca_parcial_cox": round(float(cph.log_likelihood_), 2),
@@ -248,11 +308,17 @@ def comparar(
         "n": int(len(coorte)),
         "eventos": int(coorte.evento.sum()),
         "riscos_proporcionais_rejeitados": bool(ph.attrs["alguma_rejeitada"]),
+        "covariaveis": int(len(doses)),
+        "covariaveis_nao_estimaveis": int(len(cph.nao_estimaveis_)),
         "erro_max_medio_cura_mista": round(float(tabela.erro_max_cura_mista.mean(skipna=True)), 4),
         "erro_max_medio_cox": round(float(tabela.erro_max_cox.mean()), 4),
+        "erro_max_medio_cox_nos_comparaveis": (
+            round(float(comparaveis.erro_max_cox.mean()), 4) if len(comparaveis) else np.nan
+        ),
         "estratos_em_que_a_cura_mista_fica_mais_perto": int(
             (tabela.modelo_mais_proximo_da_verdade == "cura mista").sum()
         ),
+        "estratos_comparaveis": int(len(comparaveis)),
         "estratos": int(len(tabela)),
     }
     return {
@@ -268,7 +334,9 @@ def comparar(
 
 def diferencas_entre_abordagens(comparacao: dict) -> pd.DataFrame:
     """Quadro objetivo das diferenças entre as duas abordagens, com o que cada uma entrega e o que pressupõe."""
-    ph_rejeitado = bool(comparacao["resumo"].riscos_proporcionais_rejeitados.iloc[0])
+    r = comparacao["resumo"].iloc[0]
+    ph_rejeitado = bool(r.riscos_proporcionais_rejeitados)
+    sem_estimativa = int(r.covariaveis_nao_estimaveis) == int(r.covariaveis)
     return pd.DataFrame(
         [
             {
@@ -290,9 +358,14 @@ def diferencas_entre_abordagens(comparacao: dict) -> pd.DataFrame:
                 "aspecto": "o pressuposto se sustenta nesta coorte?",
                 "modelo_de_cura_mista (artefato)": "sim por construção (a simulação usa Weibull)",
                 "cox (comparação)": (
-                    "não: o teste de Schoenfeld rejeita riscos proporcionais"
-                    if ph_rejeitado
-                    else "o teste de Schoenfeld não rejeita riscos proporcionais nesta coorte"
+                    "não avaliável: a razão de riscos não é estimável nesta coorte (todos os eventos no genótipo "
+                    "de risco), e sem ela o teste de riscos proporcionais não se aplica"
+                    if sem_estimativa
+                    else (
+                        "não: o teste de Schoenfeld rejeita riscos proporcionais"
+                        if ph_rejeitado
+                        else "o teste de Schoenfeld não rejeita riscos proporcionais nesta coorte"
+                    )
                 ),
             },
             {

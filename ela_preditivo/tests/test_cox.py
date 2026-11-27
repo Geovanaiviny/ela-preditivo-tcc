@@ -186,3 +186,84 @@ def test_o_modelo_de_cura_mista_do_artefato_nao_foi_alterado(resultado):
     rec = sobrevivencia.recuperacao_parametros(resultado, 90.0)
     assert "erro_rel_pi" in rec.columns
     assert rec.erro_rel_pi.dropna().max() < 0.10
+
+
+# ---------------------------------------------------------------------------
+# Um só lócus de risco: a razão de riscos não é estimável
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def comparacao_um_locus(dir_cenarios, curada, parametros):
+    """Cenário 1 (pai heterozigoto SOD1 p.Ala5Val, mãe selvagem): só há eventos entre os portadores."""
+    regioes = ingestao.carregar_regioes()
+    mae = anotacao.anotar(
+        ingestao.ler_vcf(dir_cenarios / "cenario_1_mae.vcf", regioes, parametros.filtro_qualidade), curada
+    )
+    pai = anotacao.anotar(
+        ingestao.ler_vcf(dir_cenarios / "cenario_1_pai.vcf", regioes, parametros.filtro_qualidade), curada
+    )
+    vetor = genotipo.vetor_dosagem(mae, pai, parametros, tabela=curada)
+    res = simular_numpy(loci_de_vetor(vetor, parametros, sexo="F"), n=8_000, seed=42)
+    res.sexo = "F"
+    return cox.comparar(res, horizonte=90.0)
+
+
+def test_com_um_so_locus_a_razao_de_riscos_nao_e_estimavel(comparacao_um_locus):
+    """Sem nenhum evento entre os não portadores o coeficiente cresce sem limite (separação completa): a tabela não
+    exibe o número em que o ajuste parou, e o teste de riscos proporcionais não é avaliado."""
+    coef = comparacao_um_locus["coeficientes"]
+    assert len(coef) == 1 and not bool(coef.estimavel.iloc[0])
+    assert coef[["razao_de_riscos_hr", "hr_ic95_inf", "hr_ic95_sup", "valor_p"]].isna().all().all()
+    assert "não estimável" in coef.interpretacao.iloc[0]
+    ph = comparacao_um_locus["riscos_proporcionais"]
+    assert ph.valor_p.isna().all() and ph.attrs["avaliadas"] == 0 and ph.attrs["alguma_rejeitada"] is False
+    assert "não avaliada" in ph.hipotese_de_riscos_proporcionais.iloc[0]
+    r = comparacao_um_locus["resumo"].iloc[0]
+    assert r.covariaveis == 1 and r.covariaveis_nao_estimaveis == 1 and not bool(r.riscos_proporcionais_rejeitados)
+    quadro = " ".join(cox.diferencas_entre_abordagens(comparacao_um_locus).to_numpy().ravel().astype(str))
+    assert "não avaliável" in quadro and "não rejeita riscos proporcionais" not in quadro
+
+
+def test_com_dois_loci_as_razoes_de_riscos_sao_estimaveis(comparacao):
+    assert bool(comparacao["coeficientes"].estimavel.all())
+    r = comparacao["resumo"].iloc[0]
+    assert r.covariaveis == 2 and r.covariaveis_nao_estimaveis == 0
+    assert comparacao["riscos_proporcionais"].attrs["avaliadas"] == 2
+    # o erro dos dois modelos é comparado só nos estratos em que a cura mista foi ajustada
+    assert r.estratos_comparaveis == r.estratos - 1
+    assert r.erro_max_medio_cura_mista < r.erro_max_medio_cox_nos_comparaveis
+
+
+def test_relatorio_do_cox_segue_o_que_a_tabela_mostra(tmp_path, dir_cenarios):
+    import json
+
+    from ela_preditivo import pipeline
+
+    # um só lócus: nada de razão de riscos, nem de teste, nem de "o Cox não zera o risco"
+    pipeline.comparar_cox(
+        dir_cenarios / "cenario_1_mae.vcf",
+        dir_cenarios / "cenario_1_pai.vcf",
+        tmp_path / "um",
+        n=6_000,
+        base_clinvar=False,
+        figuras=False,
+    )
+    texto = (tmp_path / "um" / "relatorio.md").read_text(encoding="utf-8")
+    assert "razão de riscos não estimável" in texto and "HR = " not in texto
+    assert "O teste de Schoenfeld não se aplica nesta coorte" in texto and "não autoriza" in texto
+    assert "O Cox não reproduz o risco nulo" not in texto and "o coeficiente divergiu" in texto
+    meta = json.loads((tmp_path / "um" / "metadados.json").read_text(encoding="utf-8"))
+    assert len(meta["covariaveis_nao_estimaveis"]) == 1 and meta["riscos_proporcionais_rejeitados"] is False
+    # dois lóci: razões de riscos finitas, teste rejeitado e o Cox sem risco nulo no estrato sem alelo
+    pipeline.comparar_cox(
+        dir_cenarios / "cenario_3_mae.vcf",
+        dir_cenarios / "cenario_3_pai.vcf",
+        tmp_path / "dois",
+        n=6_000,
+        laudo_c9orf72={"mae": 45},
+        base_clinvar=False,
+        figuras=False,
+    )
+    texto = (tmp_path / "dois" / "relatorio.md").read_text(encoding="utf-8")
+    assert texto.count("HR = ") == 2 and "não estimável" not in texto.split("## Tabelas")[0]
+    assert "**rejeita**" in texto and "Nos 3 de 4 estratos" in texto
+    assert "O Cox não reproduz o risco nulo" in texto and "o coeficiente divergiu" not in texto

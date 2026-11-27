@@ -113,11 +113,38 @@ def test_calibracao_boa_quando_o_modelo_esta_correto(coorte):
     assert (bs.escore_de_habilidade_ipa > 0).all()
     assert (bs.erro_max_calibracao < 0.05).all()  # desvio máximo entre faixas, em probabilidade
     cal = r["curva_calibracao"]
-    assert len(cal) == 10
+    # o risco predito só depende da configuração familiar: uma faixa por configuração, em cada horizonte
+    assert len(cal) == 2 * len(V.CONFIGURACOES_TCC)
+    assert set(cal.configuracoes) == {rotulo for rotulo, _ in V.CONFIGURACOES_TCC}
+    assert (cal.groupby("tau").n.sum() == len(coorte.dados)).all()
     # o observado precisa crescer com o predito (calibração monótona)
     for tau in cal.tau.unique():
         c = cal[cal.tau == tau].sort_values("risco_predito_medio")
         assert (c.observado_km.diff().dropna() > -0.02).all()
+
+
+def test_curva_de_calibracao_nao_depende_da_ordem_dos_descendentes(coorte):
+    """As faixas saem do valor do risco predito, e não da posição de cada descendente na coorte: embaralhar as linhas
+    não muda a curva nem o erro de calibração. Com faixas de mesmo tamanho sobre valores empatados, mudava."""
+    embaralhada = V.CoorteValidacao(
+        dados=coorte.dados.sample(frac=1.0, random_state=11).reset_index(drop=True),
+        curvas_preditas=coorte.curvas_preditas,
+        t=coorte.t,
+        por_gene=coorte.por_gene,
+        parametros=coorte.parametros,
+        sexo=coorte.sexo,
+        horizonte=coorte.horizonte,
+    )
+    a, b = V.calibracao(coorte, taus=(60.0, 90.0)), V.calibracao(embaralhada, taus=(60.0, 90.0))
+    pd.testing.assert_frame_equal(a["curva_calibracao"], b["curva_calibracao"], check_exact=False, rtol=1e-9)
+    assert np.allclose(a["brier"].erro_max_calibracao, b["brier"].erro_max_calibracao)
+
+
+def test_faixas_de_mesmo_tamanho_quando_o_risco_tem_muitos_valores():
+    risco = np.linspace(0.0, 1.0, 1_000)
+    faixas = V._faixas_de_risco(risco, 5)
+    assert [len(f) for f in faixas] == [200] * 5
+    assert all(risco[f].max() < risco[g].min() for f, g in zip(faixas, faixas[1:]))
 
 
 def test_brier_e_calibracao_sao_coisas_diferentes(coorte):
@@ -274,6 +301,13 @@ def test_pipeline_validar_grava_tabelas_figuras_e_relatorio(tmp_path, parametros
         assert termo in texto
     assert (tmp_path / "val" / "coorte_validacao.csv").is_file()
     assert (tmp_path / "val" / "metadados.json").is_file()
+    # a nota da Tabela V5b sai do diagnóstico de cada linha, e não de uma tendência suposta
+    nota = (tmp_path / "val" / "tabelas" / "tabela_v5b_cobertura_por_n.md").read_text(encoding="utf-8")
+    por_n = r["cobertura"]["cobertura_por_n"]
+    if por_n.diagnostico.str.startswith("compatível").all():
+        assert "todas compatíveis com 95 %" in nota and "ficaram fora de 2 erros padrão" not in nota
+    else:
+        assert "ficaram fora de 2 erros padrão" in nota and "todas compatíveis com 95 %" not in nota
 
 
 def test_validar_e_reprodutivel_por_semente(parametros):
