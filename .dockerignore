@@ -1,0 +1,22 @@
+# Fica fora da imagem tudo o que a aplicação não usa para rodar.
+.git
+.gitignore
+.gitattributes
+.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/*.egg-info
+
+# base real e saídas: entram por volume, nunca pela imagem
+dados_reais
+dados_brutos
+resultados
+saida*
+
+# documentos e testes
+docs
+*.docx
+*.pdf
+exemplo_maquina_tcc_ela.py
+ela_preditivo/tests

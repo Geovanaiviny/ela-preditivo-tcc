@@ -1,0 +1,23 @@
+# Sobe a interface do ela_preditivo com um comando, na raiz do repositório:
+#
+#   docker compose up --build      interface em http://127.0.0.1:8000
+#   docker compose down            encerra e apaga o contêiner, junto com os arquivos enviados pela tela
+#
+# Outra porta:         ELA_PORTA=8080 docker compose up --build
+# Base em outra pasta: ELA_DADOS_BRUTOS=/caminho/da/pasta docker compose up --build
+# Base sem leitura:    ELA_USUARIO=root docker compose up --build
+services:
+  ela:
+    build: .
+    image: ela-preditivo:0.1.0
+    # Usuário do processo dentro do contêiner. O padrão é o usuário sem privilégios da imagem. Se a análise
+    # responder "Permission denied" para o arquivo da base (Docker em modo rootless, Podman ou arquivo sem
+    # leitura para outros usuários), suba com ELA_USUARIO=root.
+    user: "${ELA_USUARIO:-ela}"
+    ports:
+      # Publicada só na própria máquina: os arquivos enviados são dados genéticos.
+      - "127.0.0.1:${ELA_PORTA:-8000}:8000"
+    volumes:
+      # Base real do ClinVar (opcional), somente leitura. Coloque `base_consolidada_ela.csv` em `dados_reais/`.
+      # Com a pasta vazia, a anotação usa só a tabela curada, que cobre os cinco cenários sintéticos.
+      - "${ELA_DADOS_BRUTOS:-./dados_reais}:/dados/base:ro"

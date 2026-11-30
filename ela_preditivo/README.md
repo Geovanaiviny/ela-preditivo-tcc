@@ -300,6 +300,20 @@ r["combinado"]     # dicionário com o risco combinado (qualquer lócus)
 r["curvas"]        # F(t), S(t), h(t) e bandas por unidade
 ```
 
+### 5.4 Com Docker
+
+Para subir a interface sem instalar o Python nem as bibliotecas, na raiz do repositório:
+
+```bash
+docker compose up --build        # interface em http://127.0.0.1:8000; a primeira construção leva alguns minutos
+docker compose down              # encerra e apaga o contêiner, junto com os arquivos enviados pela tela
+```
+
+- Os arquivos de exemplo para enviar pela tela estão em `ela_preditivo/data/sinteticos/` (VCFs) e em `ela_preditivo/data/paciente_exemplo.csv`.
+- Base real do ClinVar (opcional): coloque `base_consolidada_ela.csv` em `dados_reais/`, na raiz, antes de subir. Sem ela a anotação usa só a tabela curada, que cobre os cinco cenários. Se a análise responder "Permission denied" para o arquivo da base, suba com `ELA_USUARIO=root docker compose up --build`.
+- Outra porta: `ELA_PORTA=8080 docker compose up --build`. A porta é publicada só na própria máquina.
+- Linha de comando no contêiner: `docker compose run --rm ela ela-preditivo executar --vcf-mae /app/ela_preditivo/data/sinteticos/cenario_3_mae.vcf --vcf-pai /app/ela_preditivo/data/sinteticos/cenario_3_pai.vcf --c9orf72-mae 45 --sexo F --idade-atual 30 --saida /saida/cenario_3_F`.
+
 ## 6. Saídas
 
 Por execução (`executar`):
