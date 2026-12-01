@@ -575,3 +575,168 @@ def test_laudo_de_parente_sem_arquivo_e_descartado_e_informado(cliente, dir_cena
     assert d["paciente"]["laudo_c9orf72"] == "avó materna: 45 repetições"  # a mãe não aparece
     assert any("nenhum arquivo VCF de mãe foi enviado" in a for a in d["avisos"])
     assert d["loci"][0]["p_portador_exato"] == pytest.approx(0.25)  # só a avó entrou
+
+
+# ---------------------------------------------------------------------------
+# Download do resultado: tabela de estimativas em CSV e relatório em PDF
+# ---------------------------------------------------------------------------
+CSV_COM_NOME = b"nome,descricao,sexo,idade_atual,c9orf72_mae,c9orf72_pai\nPACIENTEXYZ,caso de teste,F,30,45,\n"
+
+
+@pytest.fixture(scope="module")
+def analise_c3(cliente, dir_cenarios):
+    mae, pai = _vcfs(dir_cenarios, 3)
+    resposta = cliente.post("/api/analisar", data=_envio(CSV_COM_NOME, mae, pai), content_type="multipart/form-data")
+    return resposta.get_json()
+
+
+def _paginas(pdf: bytes) -> int:
+    import re
+
+    return len(re.findall(rb"/Type\s*/Page\b", pdf))
+
+
+def test_resposta_traz_os_enderecos_de_download(analise_c3):
+    d = analise_c3
+    assert d["downloads"]["pdf"] == f"/api/relatorio/{d['execucao']}/relatorio.pdf"
+    assert d["downloads"]["csv"] == f"/api/relatorio/{d['execucao']}/estimativas.csv"
+    assert d["figuras"]  # a lista de figuras continua na resposta
+
+
+def test_csv_das_estimativas_e_a_tabela_3_pronta_para_planilha(cliente, analise_c3):
+    import pandas as pd
+
+    r = cliente.get(analise_c3["downloads"]["csv"])
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert "attachment" in r.headers["Content-Disposition"] and ".csv" in r.headers["Content-Disposition"]
+    bruto = r.get_data()
+    assert bruto.startswith(b"\xef\xbb\xbf")  # marca de UTF-8, para a planilha acertar os acentos
+    texto = bruto.decode("utf-8-sig")
+    assert ";dominante;0;1;0,5;" in texto  # dosagens inteiras e vírgula decimal, sem ponto nos números
+    assert texto.splitlines()[-1].startswith("—;qualquer lócus;independência;;;0,75;")  # células vazias preservadas
+    baixado = pd.read_csv(io.BytesIO(bruto), sep=";", decimal=",", encoding="utf-8-sig")
+    assert len(baixado) == len(analise_c3["loci"]) + 1 and baixado.variante.iloc[-1] == "qualquer lócus"
+    # mesmas colunas e mesmos valores da Tabela 3 gravada pelo pipeline na pasta da execução
+    raiz = cliente.application.config["RAIZ_EXECUCOES"]
+    tabela = pd.read_csv(raiz / analise_c3["execucao"] / "tabelas" / "tabela_03_risco_vitalicio.csv")
+    pd.testing.assert_frame_equal(baixado, tabela)
+    # e os mesmos números que a tela mostrou
+    assert baixado.p_manifesta_exato.iloc[-1] == pytest.approx(analise_c3["combinado"]["p_manifesta_qualquer_exato"])
+
+
+def test_pdf_do_relatorio_e_gerado_uma_vez_e_reaproveitado(cliente, analise_c3):
+    r = cliente.get(analise_c3["downloads"]["pdf"])
+    assert r.status_code == 200 and r.mimetype == "application/pdf"
+    assert "attachment" in r.headers["Content-Disposition"] and ".pdf" in r.headers["Content-Disposition"]
+    pdf = r.get_data()
+    assert pdf.startswith(b"%PDF-") and _paginas(pdf) >= 3
+    assert cliente.get(analise_c3["downloads"]["pdf"]).get_data() == pdf  # segunda vez: o mesmo arquivo
+    pasta = cliente.application.config["RAIZ_EXECUCOES"] / analise_c3["execucao"]
+    assert (pasta / "relatorio.pdf").is_file() and not list(pasta.glob(".*.tmp"))
+
+
+def test_metadados_do_pdf_nao_levam_o_paciente_nem_a_pasta(cliente, analise_c3):
+    pdf = cliente.get(analise_c3["downloads"]["pdf"]).get_data()
+    raiz = str(cliente.application.config["RAIZ_EXECUCOES"])
+    for proibido in ("PACIENTEXYZ", raiz):
+        assert proibido.encode("latin-1") not in pdf
+        assert proibido.encode("utf-16-be") not in pdf
+
+
+def test_sem_locus_de_risco_ha_pdf_e_nao_ha_csv(cliente, dir_cenarios):
+    mae, pai = _vcfs(dir_cenarios, 2)
+    d = cliente.post(
+        "/api/analisar", data=_envio(b"sexo,idade_atual\nF,30\n", mae, pai), content_type="multipart/form-data"
+    ).get_json()
+    assert d["tem_locus"] is False and d["downloads"]["csv"] is None
+    assert cliente.get(f"/api/relatorio/{d['execucao']}/estimativas.csv").status_code == 404
+    r = cliente.get(d["downloads"]["pdf"])
+    assert r.status_code == 200 and r.get_data().startswith(b"%PDF-")
+
+
+def test_download_recusa_execucao_e_arquivo_fora_do_previsto(cliente, analise_c3):
+    execucao = analise_c3["execucao"]
+    assert cliente.get("/api/relatorio/0123456789abcdef/relatorio.pdf").status_code == 404  # execução que não existe
+    assert cliente.get(f"/api/relatorio/{execucao.upper()}/relatorio.pdf").status_code == 404
+    assert cliente.get(f"/api/relatorio/{execucao}x/relatorio.pdf").status_code == 404
+    for nome in ("relatorio.md", "metadados.json", "resposta.json", "entrada/mae.vcf"):
+        assert cliente.get(f"/api/relatorio/{execucao}/{nome}").status_code == 404
+    assert cliente.get(f"/api/relatorio/{execucao}/../../etc/passwd").status_code in (308, 404)
+
+
+def test_pedidos_simultaneos_geram_o_pdf_uma_unica_vez(cliente, dir_cenarios, monkeypatch):
+    import threading
+    import time
+
+    from ela_preditivo.interface import relatorio_pdf
+
+    mae, pai = _vcfs(dir_cenarios, 1)
+    d = cliente.post(
+        "/api/analisar", data=_envio(b"sexo,idade_atual\nF,30\n", mae, pai), content_type="multipart/form-data"
+    ).get_json()
+    original, chamadas = relatorio_pdf.gerar_pdf, []
+
+    def lento(*args, **kwargs):
+        chamadas.append(1)
+        time.sleep(0.3)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(relatorio_pdf, "gerar_pdf", lento)
+    respostas = []
+
+    def pedir():
+        respostas.append(cliente.application.test_client().get(d["downloads"]["pdf"]).status_code)
+
+    pedidos = [threading.Thread(target=pedir) for _ in range(4)]
+    for t in pedidos:
+        t.start()
+    for t in pedidos:
+        t.join()
+    assert respostas == [200] * 4 and len(chamadas) == 1
+
+
+def test_numeros_do_pdf_seguem_o_arredondamento_da_tela():
+    from ela_preditivo.interface.relatorio_pdf import _num, _pct
+
+    assert _pct(0.0625) == "6,3%"  # 6,25 arredonda para cima, como no navegador
+    assert _pct(0.391) == "39,1%" and _pct(0.5, 0) == "50%"
+    assert _num(52.84) == "52,8" and _num(0.25, 3) == "0,250"
+    assert _pct(None) == "—" and _num(float("nan")) == "—" and _pct("texto") == "—"
+
+
+def test_quebra_de_linha_do_pdf_respeita_a_largura_e_nao_perde_texto():
+    from ela_preditivo.interface.relatorio_pdf import _Medidor, _quebrar
+
+    medidor = _Medidor()
+    texto = "Variante NC_000021.9:g.31659783_31659999delinsACGTACGTACGTACGTACGT com descrição longa\nsegunda linha"
+    linhas = _quebrar(texto, 120.0, 9.0, medidor)
+    assert all(medidor.largura(linha, 9.0) <= 120.0 for linha in linhas)
+    assert "".join(linhas).replace(" ", "") == texto.replace(" ", "").replace("\n", "")
+    assert _quebrar("", 120.0, 9.0, medidor) == [""]
+
+
+def test_pdf_aceita_cifrao_no_texto_e_pagina_listas_longas(tmp_path):
+    from ela_preditivo.interface.relatorio_pdf import gerar_pdf
+
+    dados = {
+        "versao": "0.1.0",
+        "execucao": "0123456789abcdef",
+        "gerado_em": "01/01/2026 10:00",
+        "aviso_legal": "AVISO de teste.",
+        "paciente": {
+            "nome": "Caso $a$ \\frac{ $b$",
+            "descricao": "custo de $ 10 e $ 20",
+            "sexo": "F",
+            "idade_atual": "30",
+        },
+        "entrada": {"n": 2000, "seed": 42, "motor": "numpy"},
+        "avisos": [f"Observação número {i}: " + "texto de preenchimento " * 6 for i in range(60)],
+        "limitacoes": ["Limitação única."],
+        "tem_locus": False,
+        "mensagem": "Nenhum lócus de risco utilizável.",
+        "relatorio_md": "# Título\n\n## Resultado\n\nTexto com **negrito** e `código`.\n- item de lista\n\n## Outra\n\nfora",
+    }
+    destino = gerar_pdf(dados, tmp_path, tmp_path / "relatorio.pdf")
+    pdf = destino.read_bytes()
+    assert pdf.startswith(b"%PDF-") and _paginas(pdf) >= 2
+    assert not list(tmp_path.glob(".*.tmp"))

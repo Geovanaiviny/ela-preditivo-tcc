@@ -389,9 +389,22 @@
   function tag(texto, tipo) { return el("span", { class: "tag " + tipo, text: texto }); }
 
   // ── Render do resultado ───────────────────────────────────────────────────
+  // Download do resultado: o PDF existe sempre; o CSV das estimativas, só quando há lócus de risco
+  function barraDownloads(d) {
+    var links = d.downloads || {};
+    if (!links.pdf && !links.csv) return null;
+    return el("div", { class: "acoes downloads" }, [
+      links.pdf ? el("a", { class: "botao primario", href: links.pdf, download: "", text: "Baixar relatório (PDF)" }) : null,
+      links.csv ? el("a", { class: "botao", href: links.csv, download: "", text: "Baixar estimativas (CSV)" }) : null,
+      el("span", { class: "nota", text: "O PDF leva alguns segundos na primeira vez." })
+    ]);
+  }
+
   function desenharResultado(d) {
     var alvo = $("#resultado");
     alvo.innerHTML = "";
+    var barra = barraDownloads(d);
+    if (barra) alvo.appendChild(barra);
 
     // ficha do paciente
     var ficha = el("dl", { class: "ficha" });
@@ -541,14 +554,19 @@
         "figura_05_idade_inicio.png": "Figura 5 — distribuição simulada da idade de início",
         "figura_01_dag.png": "Figura 1 — Rede Bayesiana (DAG) do modelo"
       };
+      // uma figura por linha, na largura do painel; o clique abre o PNG em tamanho real em outra aba
       var grade = el("div", { class: "figuras" });
       d.figuras.forEach(function (f) {
         grade.appendChild(el("figure", {}, [
-          el("img", { src: f.url, alt: nomes[f.nome] || f.nome }),
+          el("a", { href: f.url, target: "_blank", rel: "noopener", title: "Abrir a figura em tamanho real" }, [
+            el("img", { src: f.url, alt: nomes[f.nome] || f.nome })
+          ]),
           el("figcaption", { text: nomes[f.nome] || f.nome })
         ]));
       });
-      alvo.appendChild(secao("Figuras geradas pelo modelo", "Produzidas pelo mesmo pipeline que gera os resultados do TCC.", grade));
+      alvo.appendChild(secao("Figuras geradas pelo modelo",
+        "Geradas para esta análise pelo mesmo pipeline que produz os resultados do TCC. Clique na figura para abrir em tamanho real.",
+        grade));
     }
 
     // limitações

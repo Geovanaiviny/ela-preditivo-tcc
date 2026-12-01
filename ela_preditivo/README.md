@@ -213,6 +213,11 @@ de credibilidade de 95 %, o risco condicional à idade informada, a qualidade do
 pipeline e a delimitação da personalização (seção 1.1). Todos os números vêm de `pipeline.executar`: a interface
 é camada de interação, não um segundo fluxo de cálculo.
 
+As figuras aparecem uma por linha, na largura da página, e o clique abre o PNG em tamanho real. No topo do
+resultado há dois botões de download: o relatório em PDF, que repete o que a tela mostrou (dados, tabelas, figuras
+e limitações), e a tabela de estimativas em CSV, a mesma Tabela 3 da execução, gravada com ponto e vírgula e
+vírgula decimal para abrir direto em planilha. O PDF é montado com o Matplotlib, sem dependência nova.
+
 ### 5.2 Quando um genitor não tem VCF: avós e tios
 
 No aconselhamento real o VCF dos dois genitores nem sempre existe — um deles pode ter falecido, ou só há

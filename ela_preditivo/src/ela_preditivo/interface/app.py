@@ -7,7 +7,8 @@ aqui é só o que faltava para a tela funcionar:
 1. receber os três arquivos e recusar a execução quando algum falta ou está inválido;
 2. ler o CSV cadastral do paciente (`paciente.ler_csv_paciente`);
 3. chamar `pipeline.executar` com os mesmos argumentos da CLI;
-4. serializar para JSON o que o pipeline já devolveu (`resumo`, `combinado`, `curvas`, tabelas, figuras).
+4. serializar para JSON o que o pipeline já devolveu (`resumo`, `combinado`, `curvas`, tabelas, figuras);
+5. oferecer o download do resultado: a tabela de estimativas em CSV e o relatório em PDF (`relatorio_pdf`).
 
 A escolha do Flask segue o que o artigo de referência documenta para a aplicação dele (Python + Flask); o restante
 da pilha do artigo (TypeScript/React em deploy na Vercel) não foi adotado, para não introduzir Node e uma etapa de
@@ -16,10 +17,15 @@ build num artefato que é Python puro. A página é HTML/CSS/JS sem build e sem 
 
 from __future__ import annotations
 
+import csv
 import datetime as _dt
+import io
+import json
 import os
+import re
 import shutil
 import tempfile
+import threading
 import traceback
 import uuid
 import warnings
@@ -36,6 +42,7 @@ from ..ingestao import MontagemDivergente
 from ..linhagem import PARENTESCOS, ErroLinhagem
 from ..paciente import MODELO_CSV, ErroCSVPaciente, interpretar_repeticoes, ler_csv_paciente
 from ..sobrevivencia import QUALQUER
+from . import relatorio_pdf
 
 EXTENSOES = {"csv_paciente": (".csv",), "vcf_mae": (".vcf",), "vcf_pai": (".vcf",)}
 ROTULOS = {
@@ -57,6 +64,29 @@ FIGURAS_PERMITIDAS = {
     "figura_08_hazard.png",
 }
 TAMANHO_MAXIMO = 64 * 1024 * 1024  # 64 MB por requisição
+# Download do resultado. A resposta de cada análise fica gravada na pasta da execução, e é dela que o PDF é
+# montado; assim o PDF repete o que a tela mostrou. O identificador da execução é conferido antes de qualquer
+# acesso ao disco, e a trava faz com que duas requisições simultâneas gerem o mesmo PDF uma única vez.
+ARQUIVO_RESPOSTA = "resposta.json"
+ARQUIVOS_DE_DOWNLOAD = ("relatorio.pdf", "estimativas.csv")
+ID_EXECUCAO = re.compile(r"[0-9a-f]{16}")
+_TRAVA_PDF = threading.Lock()
+_NUMERO_DECIMAL = re.compile(r"-?\d+\.\d+(?:[eE][+-]?\d+)?")
+
+
+def _csv_para_planilha(caminho: Path) -> str:
+    """Tabela CSV gravada pelo pipeline, reescrita para planilha em português: ponto e vírgula entre as colunas e
+    vírgula decimal. As células são copiadas como texto, sem conversão numérica: nenhum dígito muda, os inteiros
+    continuam inteiros e as células vazias continuam vazias."""
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\n")
+    with open(caminho, encoding="utf-8", newline="") as f:
+        for n, linha in enumerate(csv.reader(f)):
+            escritor.writerow(
+                linha if n == 0 else [c.replace(".", ",") if _NUMERO_DECIMAL.fullmatch(c) else c for c in linha]
+            )
+    return saida.getvalue()
+
 
 # Delimitação da personalização: texto único do pacote (ela_preditivo.DELIMITACAO_PERSONALIZACAO),
 # para que a tela e o relatório digam exatamente a mesma coisa.
@@ -277,9 +307,53 @@ def criar_app(
             abort(404)
         return send_file(caminho, mimetype="image/png")
 
+    @app.get("/api/relatorio/<execucao>/<arquivo>")
+    def baixar(execucao: str, arquivo: str):
+        """Download do resultado de uma análise: `estimativas.csv` (a Tabela 3 da execução, pronta para planilha
+        em português) ou `relatorio.pdf` (gerado na primeira vez e reaproveitado depois)."""
+        if arquivo not in ARQUIVOS_DE_DOWNLOAD or not ID_EXECUCAO.fullmatch(execucao):
+            abort(404)
+        saida = app.config["RAIZ_EXECUCOES"] / execucao
+        if arquivo == "estimativas.csv":
+            tabela = saida / "tabelas" / "tabela_03_risco_vitalicio.csv"
+            if not tabela.is_file():
+                abort(404)
+            from flask import Response
+
+            # mesmas colunas e valores da Tabela 3; muda só a escrita, e a marca de UTF-8 no início faz a
+            # planilha acertar os acentos
+            return Response(
+                ("\ufeff" + _csv_para_planilha(tabela)).encode("utf-8"),
+                mimetype="text/csv",
+                headers={"Content-Disposition": f"attachment; filename=estimativas_{execucao}.csv"},
+            )
+        resposta = saida / ARQUIVO_RESPOSTA
+        if not resposta.is_file():
+            abort(404)
+        destino = saida / "relatorio.pdf"
+        with _TRAVA_PDF:
+            if not destino.is_file():
+                try:
+                    relatorio_pdf.gerar_pdf(json.loads(resposta.read_text(encoding="utf-8")), saida, destino)
+                except Exception:  # pragma: no cover - falha inesperada na montagem do PDF
+                    app.logger.error("falha ao gerar o PDF: %s", traceback.format_exc())
+                    abort(500)
+        return send_file(
+            destino,
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=f"relatorio_ela_preditivo_{execucao}.pdf",
+        )
+
     @app.get("/api/parentescos")
     def parentescos():
         return jsonify({"opcoes": OPCOES_PARENTESCO})
+
+    def _responder(corpo: dict, saida: Path):
+        """Devolve a resposta da análise e grava na pasta da execução os mesmos bytes que a tela recebe."""
+        resposta = jsonify(corpo)
+        (saida / ARQUIVO_RESPOSTA).write_bytes(resposta.get_data())
+        return resposta
 
     @app.post("/api/analisar")
     def analisar():
@@ -398,6 +472,11 @@ def criar_app(
             "linhagens": _linhagens_json(r, caminhos),
             "figuras": [],
             "tem_locus": r["res"] is not None,
+            # a tabela de estimativas só existe quando há lócus de risco; o PDF existe sempre
+            "downloads": {
+                "pdf": f"/api/relatorio/{execucao}/relatorio.pdf",
+                "csv": f"/api/relatorio/{execucao}/estimativas.csv" if r["res"] is not None else None,
+            },
         }
 
         if r["res"] is None:
@@ -407,7 +486,7 @@ def criar_app(
                 "partir dos dois VCFs e do laudo informado. O relatório detalha o motivo variante a variante."
             )
             corpo["relatorio_md"] = Path(r["relatorio"]).read_text(encoding="utf-8")
-            return jsonify(corpo)
+            return _responder(corpo, saida)
 
         comb = r["combinado"]
         corpo.update(
@@ -434,7 +513,7 @@ def criar_app(
                 r["res"], idades_atuais=(dados.idade_atual,), horizonte=par.horizonte_anos
             )
             corpo["condicional"] = _registros(cond)
-        return jsonify(corpo)
+        return _responder(corpo, saida)
 
     return app
 
